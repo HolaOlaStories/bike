@@ -128,6 +128,28 @@ function loadingInfo(T) {
   sw.textContent = 'Wczytuję planszę… ' + Math.round(100 * T._prog.ok / Math.max(1, T._prog.n)) + '%';
   sw.hidden = false;
 }
+/* wersja na stronie: dopoki grafiki wybranej planszy nie przyszly, tlo menu zaslania jej miniatura (inaczej widac zapasowe kolory i zwyklego rowerzyste) */
+let veil = null;
+function veilUpdate() {
+  const W = selectedWorld();
+  const show = state === 'menu' && !!W && !!W._lazy && !!W.assets && !W._loaded;
+  if (!veil) {
+    if (!show) return;
+    veil = document.createElement('div');
+    veil.style.cssText = 'position:fixed;inset:0;z-index:5;pointer-events:none;overflow:hidden;background:#cfe0f2;transition:opacity .6s';
+    const im = document.createElement('div');
+    im.style.cssText = 'position:absolute;inset:-24px;background:center/cover no-repeat;filter:blur(6px)';
+    const t = document.createElement('div');
+    t.style.cssText = 'position:absolute;right:24px;bottom:24px;padding:8px 18px;border-radius:999px;background:rgba(255,255,255,.88);color:#1d2a44;font:700 16px var(--font-body,sans-serif)';
+    veil.append(im, t); veil._im = im; veil._t = t; document.body.append(veil);
+  }
+  if (show) {
+    const th = WEB.thumbs && WEB.thumbs[W.id], bg = th ? 'url("' + th + '")' : 'none';
+    if (veil._bg !== bg) { veil._im.style.backgroundImage = bg; veil._bg = bg; }
+    veil._t.textContent = 'Wczytuję planszę… ' + (W._prog ? Math.round(100 * W._prog.ok / Math.max(1, W._prog.n)) : 0) + '%';
+  }
+  veil.style.opacity = show ? '1' : '0';
+}
 function loadedLazy(T) {
   if (lazyStart !== T.id) return;
   lazyStart = null;
@@ -171,7 +193,7 @@ R.registerWorld = (w) => {
   if (!R.worlds[w.id]) R.order.push(w.id);
   R.worlds[w.id] = w;
   if (w.type === 'road') prepRoad(w);
-  if (w._lazy && booted && settings.world === w.id) ensureWorld(w);
+  if (w._lazy && booted && selectedWorld() === w) ensureWorld(w);           // takze pierwsza plansza, gdy zapisanej nie ma
   if (booted) { clearTimeout(cardsTimer); cardsTimer = setTimeout(buildWorldCards, 30); }
 };
 R.registerDriver = (type, d) => { R.drivers[type] = d; };
@@ -1776,6 +1798,7 @@ function frame(ms) {
   hudT += dt;
   if (hudT > 0.1) {
     hudT = 0;
+    if (WEB && WEB.lazy) veilUpdate();
     if (state === 'ride') updateHud();
     else {
       const live = $('#mLive');
@@ -1876,6 +1899,7 @@ let extrasDone = false;
 function extrasFinished() {
   extrasDone = true;
   if (!R.worlds[settings.world]) { settings.world = (firstRoad() || {}).id || 'wideo'; markWorld(); }
+  if (WEB && WEB.lazy) ensureWorld(selectedWorld());
 }
 async function loadExtraWorlds() {
   try { await loadExtraList(); } finally { extrasFinished(); }
