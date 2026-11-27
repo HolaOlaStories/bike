@@ -62,7 +62,7 @@ body.riding .hud{display:block}
 .nudge{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);font-family:var(--font-display);font-weight:800;font-size:8vh;color:#fff;white-space:nowrap;text-shadow:0 .5vh 0 rgba(0,0,0,.28),0 0 3vh rgba(0,0,0,.3);opacity:0;transition:opacity .4s}
 .nudge.show{opacity:1;animation:pulse 1.4s ease-in-out infinite}
 @keyframes pulse{50%{transform:translate(-50%,-50%) scale(1.08)}}
-.celebrate{position:fixed;left:50%;top:40%;z-index:5;transform:translate(-50%,-50%);opacity:0;pointer-events:none;background:var(--sun);color:var(--ink);font-family:var(--font-display);font-weight:800;font-size:9vh;line-height:1;padding:2.4vh 5vh 2.8vh;border-radius:4vh;box-shadow:0 1.2vh 0 #d99a00,0 2.4vh 6vh rgba(0,0,0,.3);text-align:center;white-space:nowrap;letter-spacing:.03em}
+.celebrate{position:fixed;left:50%;top:40%;z-index:5;transform:translate(-50%,-50%);opacity:0;pointer-events:none;background:rgba(255,197,49,.5);color:var(--ink);font-family:var(--font-display);font-weight:800;font-size:9vh;line-height:1;padding:2.4vh 5vh 2.8vh;border-radius:4vh;box-shadow:0 1.2vh 0 rgba(217,154,0,.4);text-shadow:0 0 1.2vh rgba(255,236,170,.9);text-align:center;white-space:nowrap;letter-spacing:.03em}
 .celebrate small{display:block;font-size:4vh;margin-top:1vh;letter-spacing:0}
 .celebrate.show{animation:pop 3.4s ease forwards}
 @keyframes pop{0%{opacity:0;transform:translate(-50%,-50%) scale(.6)}12%{opacity:1;transform:translate(-50%,-50%) scale(1.07)}20%{transform:translate(-50%,-50%) scale(1)}85%{opacity:1}100%{opacity:0;transform:translate(-50%,-62%) scale(1)}}
