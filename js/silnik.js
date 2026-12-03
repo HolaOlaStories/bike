@@ -1499,7 +1499,10 @@ function updateSoundInfo() {
 
 /* ================= Bluetooth sensor ================= */
 const SVC_CSC = 0x1816, CH_CSC = 0x2a5b, SVC_FTMS = 0x1826, CH_IBD = 0x2ad2, SVC_BATT = 0x180f, CH_BATT = 0x2a19;
-const BT = { device: null, status: 'off', msg: 'Nie połączono', name: '', battery: null, mode: '', src: '', prevW: null, prevC: null, lastWheel: 0, lastCrank: 0, lastMsg: 0, wheelV: 0, cadence: 0, ftmsV: 0, tries: 0, cStale: 0, wStale: 0, cadRef: 0, wheelRef: 0 };
+const BT = { device: null, status: 'off', msg: 'Nie połączono', name: '', battery: null, mode: '', src: '', prevW: null, prevC: null, lastWheel: 0, lastCrank: 0, lastMsg: 0, wheelV: 0, cadence: 0, ftmsV: 0, tries: 0, cStale: 0, wStale: 0, cadRef: 0, wheelRef: 0,
+  gen: 0, timer: 0, discT: 0, idleNotify: false, log: [] };   // 03.12: ponowne laczenie bez konca (gen = numer jedynej petli), dziennik zdarzen
+function btLog(t) { BT.log.push(new Date().toLocaleTimeString('pl-PL') + ' ' + t); if (BT.log.length > 100) BT.log.shift(); }
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('przekroczony czas ' + ms / 1000 + ' s')), ms))]);
 const inIframe = (() => { try { return window.top !== window.self; } catch (e) { return true; } })();
 
 function btEnv() {
@@ -1526,26 +1529,31 @@ async function btConnect() {
   if (!env.ok && !env.soft) { setBt('error', 'Bluetooth niedostępny'); showBtWarn(env.why); return; }
   try {
     setBt('busy', 'Wybierz czujnik z listy…');
+    BT.gen++; clearTimeout(BT.timer);                       // zatrzymaj petle ponownego laczenia
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC_CSC] }, { services: [SVC_FTMS] }], optionalServices: [SVC_BATT] });
     attachDevice(dev);
-    await btSetup();
+    await withTimeout(btSetup(), 20000);
     showBtWarn('');
   } catch (e) { btError(e); }
 }
 function btError(e) {
   const n = e && e.name;
   const live = BT.device && BT.device.gatt && BT.device.gatt.connected;
-  if (n === 'NotFoundError') { setBt(live ? 'on' : 'off', live ? 'Połączono: ' + BT.name : 'Nie połączono'); showBtWarn('Nie wybrano czujnika. Zakręć kołem albo korbą (to budzi czujnik) i spróbuj jeszcze raz.'); return; }
+  if (n === 'NotFoundError') {
+    if (!live && BT.device) { BT.discT = BT.discT || nowS(); scheduleReconnect(500); return; }   // 03.12: okno zamkniete bez wyboru, a stary czujnik jest: lacz dalej z nim
+    setBt(live ? 'on' : 'off', live ? 'Połączono: ' + BT.name : 'Nie połączono'); showBtWarn('Nie wybrano czujnika. Zakręć kołem albo korbą (to budzi czujnik) i spróbuj jeszcze raz.'); return;
+  }
   if (n === 'SecurityError' || n === 'NotAllowedError') { setBt('error', 'Bluetooth zablokowany'); showBtWarn('Przeglądarka nie pozwala tej stronie użyć Bluetooth (tak jest w podglądzie na claude.ai). Uruchom START.bat z paczki i otwórz aplikację w Chrome lub Edge.'); return; }
   setBt('error', 'Błąd połączenia'); showBtWarn('Nie udało się połączyć: ' + (e && e.message ? e.message : e) + '. Sprawdź, czy Bluetooth w komputerze jest włączony.');
 }
 function attachDevice(dev) {
   if (BT.device && BT.device !== dev) { try { BT.device.removeEventListener('gattserverdisconnected', onBtDisc); if (BT.device.gatt.connected) BT.device.gatt.disconnect(); } catch (e) {} }
-  BT.device = dev; BT.name = dev.name || 'Czujnik';
+  BT.device = dev; BT.name = dev.name || 'Czujnik'; BT.idleNotify = false; BT.discT = 0; BT.tries = 0;
   dev.addEventListener('gattserverdisconnected', onBtDisc);
+  btLog('czujnik: ' + BT.name);
 }
-async function btSetup() {
-  setBt('busy', 'Łączę: ' + BT.name + '…');
+async function btSetup(cicho) {
+  if (!cicho) setBt('busy', 'Łączę: ' + BT.name + '…');
   const server = await BT.device.gatt.connect();
   BT.prevW = null; BT.prevC = null; BT.src = '';
   let ok = false;
@@ -1561,21 +1569,49 @@ async function btSetup() {
     ch.addEventListener('characteristicvaluechanged', onIBD);
     await ch.startNotifications(); BT.mode = 'ftms'; BT.src = 'trenażer';
   }
-  BT.tries = 0;
+  BT.tries = 0; BT.lastMsg = nowS(); BT.gen++; clearTimeout(BT.timer); showBtWarn('');
+  if (BT.discT) { btLog('połączono znowu po ' + Math.round(nowS() - BT.discT) + ' s'); BT.discT = 0; } else btLog('połączono');
   setBt('on', 'Połączono: ' + BT.name);
   try { const bs = await server.getPrimaryService(SVC_BATT); const bc = await bs.getCharacteristic(CH_BATT); const val = await bc.readValue(); BT.battery = val.getUint8(0); updateBtUi(); } catch (e) {}
 }
+/* 03.12.2026: czujnik po kilku minutach bez ruchu zasypia i sie rozlacza, a laptop gubi polaczenie na chwile.
+   Dawniej gra probowala 20 razy co 2 s i sie poddawala. Teraz probuje bez konca: przez pierwsze 30 s co 1,5 s, potem co 4 s,
+   kazda proba najwyzej 15 s (connect potrafi wisiec). Jedna petla naraz (BT.gen). Po 10 s napis: zakrec pedalem.
+   Gdy polaczenie wisi bez danych 6 s (a czujnik zwykle wysyla tez w spoczynku), gra laczy sie od nowa. Dziennik: Rowerek.btLog() */
 function onBtDisc() {
   if (!BT.device) return;
   BT.wheelV = 0; BT.cadence = 0; BT.ftmsV = 0;
+  if (!BT.discT) { BT.discT = nowS(); btLog('rozłączony'); }
   setBt('busy', 'Czujnik się rozłączył, łączę ponownie…');
-  scheduleReconnect();
+  scheduleReconnect(300);
 }
-function scheduleReconnect() {
-  if (BT.tries >= 20) { setBt('error', 'Brak połączenia'); showBtWarn('Czujnik nie odpowiada. Zakręć kołem albo korbą, żeby go obudzić, i kliknij „Połącz czujnik”.'); return; }
+function scheduleReconnect(delay) {
+  const gen = ++BT.gen; clearTimeout(BT.timer);
+  BT.timer = setTimeout(() => reconnectTry(gen), delay);
+}
+async function reconnectTry(gen) {
+  if (gen !== BT.gen || !BT.device || BT.status === 'on') return;
   BT.tries++;
-  setTimeout(async () => { if (!BT.device || BT.status === 'on') return; try { await btSetup(); } catch (e) { scheduleReconnect(); } }, 2000);
+  const off = nowS() - (BT.discT || nowS());
+  setBt('busy', off > 10 ? 'Czujnik śpi albo jest za daleko. Zakręć pedałem, łączę dalej…' : 'Czujnik się rozłączył, łączę ponownie…');
+  try { await withTimeout(btSetup(true), 15000); }
+  catch (e) {
+    if (BT.tries <= 3 || BT.tries % 10 === 0) btLog('próba ' + BT.tries + ': ' + ((e && (e.message || e.name)) || e));
+    try { if (BT.device) BT.device.gatt.disconnect(); } catch (_) {}   // przerywa tez wiszace connect()
+    if (gen !== BT.gen || BT.status === 'on') return;
+    scheduleReconnect(off < 30 ? 1500 : 4000);
+  }
 }
+function btWatch() {                       // co sekunde: polaczenie wisi bez danych?
+  if (BT.status !== 'on' || !BT.device || BT.mode !== 'csc' || !BT.idleNotify) return;
+  if (nowS() - BT.lastMsg > 6) {
+    btLog('brak danych od 6 s, łączę od nowa');
+    BT.discT = nowS(); BT.status = 'busy';
+    try { BT.device.gatt.disconnect(); } catch (_) {}
+    onBtDisc();
+  }
+}
+setInterval(btWatch, 1000);
 function circM() { return clamp(+settings.circ || 1270, 300, 3000) / 1000; }
 function gearRatio() { return clamp(+settings.ratio || 1.75, 0.5, 5); }
 /* Doladowanie (2.12.2026): powyzej 8 km/h predkosc z czujnika rosnie szybciej niz liniowo, v * (v / 8 km/h)^(boost / 100).
@@ -1590,7 +1626,7 @@ function onCSC(ev) {
     if (BT.prevW) {
       const dr = (revs - BT.prevW.revs) >>> 0, dtt = ((t - BT.prevW.t) & 0xffff) / 1024;
       if (dr > 0 && dr < 60 && dtt > 0) { BT.wheelV = BT.wheelRef = dr * circM() / dtt; BT.lastWheel = now; BT.wStale = 0; }
-      else if (dr === 0 && BT.lastWheel) BT.wStale = now - BT.lastWheel;   // powiadomienie bez nowego obrotu
+      else if (dr === 0) { if (BT.lastWheel) BT.wStale = now - BT.lastWheel; BT.idleNotify = true; }   // powiadomienie bez nowego obrotu
     }
     BT.prevW = { revs, t };
     if (!BT.src || BT.src === 'kadencja') BT.src = 'obroty koła';
@@ -1600,7 +1636,7 @@ function onCSC(ev) {
     if (BT.prevC) {
       const dr = (crev - BT.prevC.revs) & 0xffff, dtt = ((ct - BT.prevC.t) & 0xffff) / 1024;
       if (dr > 0 && dr < 20 && dtt > 0) { BT.cadence = BT.cadRef = dr * 60 / dtt; BT.lastCrank = now; BT.cStale = 0; }
-      else if (dr === 0 && BT.lastCrank) BT.cStale = now - BT.lastCrank;   // powiadomienie bez nowego obrotu
+      else if (dr === 0) { if (BT.lastCrank) BT.cStale = now - BT.lastCrank; BT.idleNotify = true; }   // powiadomienie bez nowego obrotu
     }
     BT.prevC = { revs: crev, t: ct };
     if (!(f & 1)) BT.src = 'kadencja';
@@ -1641,8 +1677,8 @@ async function btTryRemembered() {
     const devs = await navigator.bluetooth.getDevices();
     if (!devs.length) return;
     attachDevice(devs[0]);
-    await btSetup();
-  } catch (e) { if (BT.status !== 'on') setBt('off', 'Nie połączono'); }
+    await withTimeout(btSetup(), 15000);
+  } catch (e) { if (BT.status !== 'on') { BT.gen++; clearTimeout(BT.timer); setBt('off', 'Nie połączono'); } }
 }
 
 /* ================= app state ================= */
@@ -1678,6 +1714,7 @@ function autoQuality(dt) {
   store.set('jakosc', Math.round(AQ.px)); resize();
   console.info('Rowerek: rozdzielczosc obrazu ' + mainView.W + ' x ' + mainView.H);
 }
+R.btLog = () => BT.log.join('\n');
 R.quality = () => ({ px: Math.round(AQ.px), w: mainView.W, h: mainView.H, fps: AQ.ema ? Math.round(10 / AQ.ema) / 10 : null });
 
 function firstRoad() { for (const id of R.order) if (R.worlds[id].type === 'road') return R.worlds[id]; return null; }
