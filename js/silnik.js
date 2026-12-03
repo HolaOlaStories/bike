@@ -38,6 +38,12 @@ R.web = WEB;
 /* ================= formatting ================= */
 const fmt1 = (x) => x.toLocaleString('pl-PL', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
 function fmtDist(m) { return m < 1000 ? Math.floor(m) + ' m' : fmt1(m / 1000) + ' km'; }
+/* 03.12.2026: trasa calej sesji (wszystkie jazdy od otwarcia gry w tej karcie; przetrwa odswiezenie, znika po zamknieciu karty).
+   Maly licznik pod predkosciomierzem: "razem 1,2 km". */
+const SESS_KEY = 'rowerek.sesja';
+let sessDist = (() => { try { return +sessionStorage.getItem(SESS_KEY) || 0; } catch (e) { return 0; } })(), sessSaved = 0;
+function sessSave() { try { sessionStorage.setItem(SESS_KEY, String(Math.round(sessDist))); } catch (e) {} sessSaved = sessDist; }
+addEventListener('pagehide', sessSave);
 function niceDist(m) { return m >= 1000 ? (m / 1000).toLocaleString('pl-PL') + ' km' : Math.round(m) + ' m'; }
 function plural(n, one, few, many) { const d = n % 10, h = n % 100; return n === 1 ? one : (d >= 2 && d <= 4 && (h < 12 || h > 14)) ? few : many; }
 function fmtTime(t) { t = Math.floor(t); const m = Math.floor(t / 60), s = t % 60; return m + ':' + String(s).padStart(2, '0'); }
@@ -1895,6 +1901,8 @@ function updateHud() {
   $('#hSpeed').textContent = Math.round(kmh);
   $('#hBar').style.width = clamp(kmh / 25 * 100, 0, 100) + '%';
   $('#hDist').textContent = fmtDist(ride.dist);
+  const hs = $('#hSess'); if (hs) hs.textContent = 'razem ' + fmtDist(sessDist);
+  if (sessDist - sessSaved > 20) sessSave();
   $('#hStars').textContent = cycle.length ? ride.words : ride.stars;
   $('#hTime').textContent = fmtTime(ride.t);
   const mile = Math.max(50, settings.milestone | 0);
@@ -1932,7 +1940,7 @@ function frame(ms) {
   if (state === 'ride') {
     W = ride.world; drv = R.drivers[W.type];
     const d = worldV * dt;
-    riderZ += d; ride.dist += d; ride.t += dt;
+    riderZ += d; ride.dist += d; ride.t += dt; sessDist += d;
     const got = Math.floor(ride.dist / collectGap());
     while (ride.got < got) { onCollect(ride.got); ride.got++; }
     if (ride.dist >= ride.nextMile) { onMilestone(ride.nextMile); ride.nextMile += Math.max(50, settings.milestone | 0); }
