@@ -1576,8 +1576,9 @@ async function btSetup(cicho) {
 }
 /* 03.12.2026: czujnik po kilku minutach bez ruchu zasypia i sie rozlacza, a laptop gubi polaczenie na chwile.
    Dawniej gra probowala 20 razy co 2 s i sie poddawala. Teraz probuje bez konca: przez pierwsze 30 s co 1,5 s, potem co 4 s,
-   kazda proba najwyzej 15 s (connect potrafi wisiec). Jedna petla naraz (BT.gen). Po 10 s napis: zakrec pedalem.
-   Gdy polaczenie wisi bez danych 6 s (a czujnik zwykle wysyla tez w spoczynku), gra laczy sie od nowa. Dziennik: Rowerek.btLog() */
+   kazda proba najwyzej 30 s (connect potrafi wisiec; na laptopie Jakuba samo connect trwa 5,2 s, a szukanie uslug 3,7-10 s). Jedna petla naraz (BT.gen). Po 10 s napis: zakrec pedalem.
+   Gdy polaczenie wisi bez danych 12 s (a czujnik zwykle wysyla tez w spoczynku), gra laczy sie od nowa (na laptopie Jakuba
+   laczenie trwa ok. 9 s, a przerwy w danych do 3,8 s, wiec prog musi byc wysoko). Dziennik: Rowerek.btLog() */
 function onBtDisc() {
   if (!BT.device) return;
   BT.wheelV = 0; BT.cadence = 0; BT.ftmsV = 0;
@@ -1594,7 +1595,7 @@ async function reconnectTry(gen) {
   BT.tries++;
   const off = nowS() - (BT.discT || nowS());
   setBt('busy', off > 10 ? 'Czujnik śpi albo jest za daleko. Zakręć pedałem, łączę dalej…' : 'Czujnik się rozłączył, łączę ponownie…');
-  try { await withTimeout(btSetup(true), 15000); }
+  try { await withTimeout(btSetup(true), 30000); }
   catch (e) {
     if (BT.tries <= 3 || BT.tries % 10 === 0) btLog('próba ' + BT.tries + ': ' + ((e && (e.message || e.name)) || e));
     try { if (BT.device) BT.device.gatt.disconnect(); } catch (_) {}   // przerywa tez wiszace connect()
@@ -1604,8 +1605,8 @@ async function reconnectTry(gen) {
 }
 function btWatch() {                       // co sekunde: polaczenie wisi bez danych?
   if (BT.status !== 'on' || !BT.device || BT.mode !== 'csc' || !BT.idleNotify) return;
-  if (nowS() - BT.lastMsg > 6) {
-    btLog('brak danych od 6 s, łączę od nowa');
+  if (nowS() - BT.lastMsg > 12) {
+    btLog('brak danych od 12 s, łączę od nowa');
     BT.discT = nowS(); BT.status = 'busy';
     try { BT.device.gatt.disconnect(); } catch (_) {}
     onBtDisc();
@@ -1655,7 +1656,7 @@ function sensorSpeed(now) {
   /* Szybkie hamowanie (2.12.2026): czujnik wysyla powiadomienie co ok. 0,6 s, tez bez nowego obrotu. Takie powiadomienie
      dowodzi, ze od ostatniego obrotu minelo co najmniej cStale s, wiec kadencja nie moze byc wieksza niz 60 / cStale.
      Zgubione powiadomienia nie daja falszywych spadkow. Stara regula (stoj po 2,2 s): Rowerek.sensorFast = false. */
-  const fast = R.sensorFast !== false, silent = now - BT.lastMsg > 2.5;
+  const fast = R.sensorFast !== false, silent = now - BT.lastMsg > 4.5;   // 03.12: laptop gubi powiadomienia na 2,5-3,8 s; 2,5 s dawalo zatrzymania w jezdzie
   if (!hasWheel && BT.prevC) {
     if (!fast) { if (crankAge > 2.2) BT.cadence = 0; }
     else if (BT.cadence > 0) {
