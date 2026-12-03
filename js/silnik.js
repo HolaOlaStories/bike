@@ -20,7 +20,7 @@ const store = {
   set(k, v) { try { localStorage.setItem('rowerek.' + k, JSON.stringify(v)); } catch (e) {} }
 };
 const DEFAULTS = {
-  name: 'Kajtek', circ: 1270, ratio: 1.75, maxKmh: 35, sound: true, music: true, voice: true, recKmh: 12, world: 'las', milestone: 250,
+  name: 'Kajtek', circ: 1270, ratio: 1.75, maxKmh: 35, boost: 50, sound: true, music: true, voice: true, recKmh: 12, world: 'las', milestone: 250,
   collect: 'litery', words: 'KA-JE-TAN\nTA-TA KU-BA\nMA-MA O-LA', letterGap: 20
 };
 const settings = Object.assign({}, DEFAULTS, store.get('settings', {}));
@@ -99,9 +99,17 @@ function loadAssets(T) {
     texMeans(T); if (booted) { clearTimeout(cardsTimer); cardsTimer = setTimeout(buildWorldCards, 30); }
     if (T._lazy) loadedLazy(T);
   };
+  /* 01.12: each picture is kept as an ImageBitmap, decoded once. Chrome keeps decoded <img> pixels in a cache of limited size;
+     with more pictures than that (dzungla after partia 5: about 300 Mpx) it decoded PNGs again while drawing, and the game
+     stopped for 100-500 ms every few frames. A failed conversion keeps the <img>. */
+  const keep = (k, im) => {
+    if (T._gen !== gen) return done();
+    if (typeof createImageBitmap !== 'function') { T._img[k] = im; return done(); }
+    createImageBitmap(im).then((bm) => { if (T._gen === gen) T._img[k] = bm; done(); }, () => { if (T._gen === gen) T._img[k] = im; done(); });
+  };
   for (const k of keys) {
     const im = new Image();
-    im.onload = () => { if (T._gen === gen) T._img[k] = im; done(); };
+    im.onload = () => keep(k, im);
     im.onerror = () => { if (T._gen === gen) console.warn('Brak pliku graficznego: ' + im.src); done(); };
     im.src = (T.base || '') + T.assets[k];
     T._pending.push(im);
@@ -182,7 +190,7 @@ R.card = (key, o) => {
   };
   return fn;
 };
-R.decal = (key, o) => { const fn = function () {}; fn.flat = { img: key, w: (o && o.w) || 1.2, d: (o && o.d) || 0.9 }; return fn; };
+R.decal = (key, o) => { const fn = function () {}; fn.flat = { img: key, w: (o && o.w) || 1.2, d: (o && o.d) || 0.9, under: !!(o && o.under) }; return fn; };   // under: lezy pod wszystkimi obiektami (cien koron), rysowane przed nimi
 R.img = (T, key) => (T && T._img && T._img[key]) || null;
 R.fog = (T, rgb) => { T._fog = rgb; T._fogCss = 'rgb(' + rgb.join(',') + ')'; };   // kolor mgly w trakcie jazdy (pora dnia), [r, g, b]
 R.registerWorld = (w) => {
@@ -367,24 +375,43 @@ function mipFor(im, tw) {                         // the smallest halving of the
   }
   return L[k];
 }
-function silFor(im, col) {                        // the picture's outline filled with one colour
+/* the picture's outline filled with one colour. One canvas per picture and slot ('f' fog veil, 's' cast shadow), recoloured
+   in place when the colour changes. 30.11: a world whose fog and shadow colours follow the time of day (dzungla) asked for
+   a new colour almost every second; the old cache made a new canvas per colour for every card on screen (hundreds of
+   canvases per step, never freed) and the game stalled through the whole sunset. Recolouring has a per-frame budget
+   (SILB, in pixels): over it a card keeps last colour for a frame or two, which nobody can see. */
+let SILB = 0;
+function silFor(im, col, slot) {
   let m = SILS.get(im); if (!m) { m = {}; SILS.set(im, m); }
-  let cv = m[col];
-  if (!cv) {
-    cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height;
-    const x = cv.getContext('2d'); x.drawImage(im, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = col; x.fillRect(0, 0, cv.width, cv.height);
-    m[col] = cv;
-  }
-  return cv;
+  const k = slot || col;
+  let e = m[k];
+  if (e && (e.col === col || SILB > 3e6)) return e.cv;
+  if (!e) { const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height; e = m[k] = { cv, col: '' }; }
+  else SILB += im.width * im.height;
+  const x = e.cv.getContext('2d');
+  x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, e.cv.width, e.cv.height); x.drawImage(im, 0, 0);
+  x.globalCompositeOperation = 'source-in'; x.fillStyle = col; x.fillRect(0, 0, e.cv.width, e.cv.height); x.globalCompositeOperation = 'source-over';
+  e.col = col;
+  return e.cv;
 }
-function softFor(im, w, h, r, top) {              // the picture at its size on screen, slightly blurred; optional see-through fade at the top
+/* 30.11: the blur used to see transparent pixels past the left and right edges, so every tile had a faint see-through column at
+   its edge and a thin vertical line showed where two tiles met (sky, hills). Now the picture gets its neighbours on both sides
+   before blurring: mirrored copies (the layer mirrors every other tile) or, for strips drawn with mirror: false, plain copies. */
+function softFor(im, w, h, r, top, wrap) {        // the picture at its size on screen, slightly blurred; optional see-through fade at the top
   w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
-  const key = w + 'x' + h + ':' + r + ':' + (top || 0);
+  const key = w + 'x' + h + ':' + r + ':' + (top || 0) + ':' + (wrap ? 1 : 0);
   let m = SOFTS.get(im); if (m && m.key === key) return m.cv;
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
   const x = cv.getContext('2d'); x.imageSmoothingQuality = 'high';
   const src = mipFor(im, w);
-  if (r > 0 && 'filter' in x) { x.filter = 'blur(' + r + 'px)'; x.drawImage(src, -2 * r, 0, w + 4 * r, h); x.filter = 'none'; } else x.drawImage(src, 0, 0, w, h);
+  if (r > 0 && 'filter' in x) {
+    const p = Math.min(w, Math.ceil(4 * r) + 2), pad = document.createElement('canvas'); pad.width = w + 2 * p; pad.height = h;
+    const y = pad.getContext('2d'); y.imageSmoothingQuality = 'high';
+    y.drawImage(src, p, 0, w, h);
+    if (wrap) { y.drawImage(src, p - w, 0, w, h); y.drawImage(src, p + w, 0, w, h); }
+    else { y.save(); y.translate(p, 0); y.scale(-1, 1); y.drawImage(src, 0, 0, w, h); y.restore(); y.save(); y.translate(p + 2 * w, 0); y.scale(-1, 1); y.drawImage(src, 0, 0, w, h); y.restore(); }
+    x.filter = 'blur(' + r + 'px)'; x.drawImage(pad, -p, 0); x.filter = 'none';
+  } else x.drawImage(src, 0, 0, w, h);
   if (top) { x.globalCompositeOperation = 'destination-in'; const gr = x.createLinearGradient(0, 0, 0, h * top); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)'); x.fillStyle = gr; x.fillRect(0, 0, w, h); }
   SOFTS.set(im, { key, cv });
   return cv;
@@ -397,27 +424,32 @@ function aerDraw(im, x, y, w, h) {
   if (arguments.length !== 5 || !im || !(im.width > 0)) return DRAW_IMAGE.apply(this, arguments);
   const t = this.getTransform(), sw = Math.abs(w) * Math.hypot(t.a, t.b);
   DRAW_IMAGE.call(this, mipFor(im, sw / Math.max(AER.r, 0.5)), x, y, w, h);
-  if (AER.hz > 0.01) { const ga = this.globalAlpha; this.globalAlpha = ga * AER.hz; DRAW_IMAGE.call(this, silFor(mipFor(im, Math.max(48, sw * 0.6)), AER.fog), x, y, w, h); this.globalAlpha = ga; }
+  if (AER.hz > 0.01) { const ga = this.globalAlpha; this.globalAlpha = ga * AER.hz; DRAW_IMAGE.call(this, silFor(mipFor(im, Math.max(48, sw * 0.6)), AER.fog, 'f'), x, y, w, h); this.globalAlpha = ga; }
 }
 /* cast shadows: one sun for the whole world (shadows: { x, z, a, color }); a card's outline is laid on the ground,
    x metres to the right and z metres away from the camera for every metre of height.
    The top of a tall object throws its shadow further away, where perspective makes everything smaller, so the depth (q) and
    the sideways shift both shrink by F / (F + z * height * s). Without that a tall card close to the camera (an iceberg being
    passed) threw a shadow that climbed up the screen. SUN.s, SUN.camH and SUN.F belong to the object being drawn. */
-const SUN = { on: false, kx: 0, kz: 0, q: 0, kxe: 0, s: 1, camH: 1, F: 1, a: 0, a0: 0, col: '', rgb: '' };
+const SUN = { on: false, under: false, kx: 0, kz: 0, q: 0, kxe: 0, s: 1, camH: 1, F: 1, a: 0, a0: 0, col: '', rgb: '' };
+/* 01.12: shadows: { under: true } (photo worlds only): a shadow is drawn 'destination-over', i.e. behind everything already on the
+   top canvas. Cards are drawn far to near, so the shadow lies on the ground under the farther cards and the nearer ones cover it.
+   Before, a shadow falling away from the camera was painted over plants standing further back (dzungla 01.12). */
 function sunAt(h) { const f = SUN.F / (SUN.F + SUN.kz * Math.max(0, h) * SUN.s); return [SUN.kz * SUN.camH * SUN.s / SUN.F * f, SUN.kx * f]; }
 function sunFor(s, camH, F, h) { SUN.s = s; SUN.camH = Math.max(0.4, camH); SUN.F = F; const r = sunAt(h); SUN.q = r[0]; SUN.kxe = r[1]; }
 R.shadow = (c, im, x, y, w, h, flip, k, rot) => {         // rot: the object leans (rider), its shadow leans with it
-  if (!SUN.on || !im || SUN.a < 0.01) return;
-  const sil = silFor(mipFor(im, 96), SUN.col), qk = sunAt(Math.abs(h));
-  c.save(); c.transform(1, 0, -qk[1], qk[0], 0, 0); if (rot) c.rotate(rot); if (flip) c.scale(-1, 1);
+  if (!SUN.on || !im || SUN.a < 0.01 || R.pass) return;
+  const sil = silFor(mipFor(im, 96), SUN.col, 's'), qk = sunAt(Math.abs(h));
+  c.save(); if (SUN.under) c.globalCompositeOperation = 'destination-over';
+  c.transform(1, 0, -qk[1], qk[0], 0, 0); if (rot) c.rotate(rot); if (flip) c.scale(-1, 1);
   c.globalAlpha *= SUN.a * (k == null ? 1 : k);
   DRAW_IMAGE.call(c, sil, x, y, w, h);
   c.restore();
 };
 R.shadowPath = (c, fn, k, blur) => {              // shadow of a shape drawn in code: fn(c) builds the path in the card's own metres
-  if (!SUN.on || SUN.a < 0.01) return;
-  c.save(); if (blur > 0.5 && 'filter' in c) c.filter = 'blur(' + blur.toFixed(1) + 'px)';
+  if (!SUN.on || SUN.a < 0.01 || R.pass) return;
+  c.save(); if (SUN.under) c.globalCompositeOperation = 'destination-over';
+  if (blur > 0.5 && 'filter' in c) c.filter = 'blur(' + blur.toFixed(1) + 'px)';
   c.transform(1, 0, -SUN.kxe, SUN.q, 0, 0); c.beginPath(); fn(c);
   c.fillStyle = 'rgba(' + SUN.rgb + ',' + (SUN.a * (k == null ? 1 : k)).toFixed(3) + ')'; c.fill(); c.restore();
 };
@@ -427,7 +459,7 @@ function drawImgLayer(v, T, L) {
   let im = L.im || (T._img && T._img[L.img]); if (!im || (L.alpha != null && L.alpha < 0.004)) return;
   const c = v.c, W = v.W, H = v.H;
   const hh = (L.h || 0.42) * H, ww = L.ww || im.width * hh / im.height * (L.sx || 1), y = v.HOR + (L.y || 0) * H - hh;
-  im = (L.soft || L.fadeTop) ? softFor(im, ww, hh, Math.round((L.soft || 0) * H / 72) / 10, L.fadeTop || 0) : mipFor(im, ww);
+  im = (L.soft || L.fadeTop) ? softFor(im, ww, hh, Math.round((L.soft || 0) * H / 72) / 10, L.fadeTop || 0, L.mirror === false) : mipFor(im, ww);
   const per = 2 * ww;
   let off = (bgX * W * (L.par || 0) + (L.drift || 0) * ENV.time * W + (L.x || 0) * W) % per; if (off < 0) off += per;
   if (L.alpha != null) c.globalAlpha = L.alpha;
@@ -642,8 +674,8 @@ Object.assign(R.sprites, {
 });
 
 /* fog with distance; a world can set its own curve with haze: { near, pow, max } (renderScene picks it up) */
-let FOGN = 25, FOGP = 1.35, FOGM = 0.88;
-function fogFor(dz) { const t = clamp((dz - FOGN) / (DRAWN * SEG - FOGN), 0, 1); return Math.pow(t, FOGP) * FOGM; }
+let FOGN = 25, FOGP = 1.35, FOGM = 0.88, FOGF = DRAWN * SEG;   // haze.far (01.12): fog reaches max at this distance (night: darkness closes in)
+function fogFor(dz) { const t = clamp((dz - FOGN) / (FOGF - FOGN), 0, 1); return Math.pow(t, FOGP) * FOGM; }
 
 function drawArchAt(c, p) {
   const half = RW + 0.45;
@@ -685,7 +717,8 @@ function drawSpriteList(v, T, list, n, time, moving) {
     c.save(); c.translate(x, sy); c.scale(s, s);
     try { fn(c, sp, time, T); } catch (e) { console.error('obiekt "' + sp.t + '" w swiecie ' + T.id, e); T.sprites[sp.t] = () => {}; }
     c.restore();
-    if (fn.glow && v.glow) v.glow.push({ g: fn.glow, sp, x, y: sy, s, a: c.globalAlpha });   // swiatla rysowane po zaciemnieniu (T.glow)
+    if (v.gw) glowDepth(v, T, fn, sp, x, sy, s, time, c.globalAlpha);   // 01.12: swiatla w warstwie z glebia (T.glowOcclude)
+    else if (fn.glow && v.glow) v.glow.push({ g: fn.glow, sp, x, y: sy, s, a: c.globalAlpha });   // swiatla rysowane po zaciemnieniu (T.glow)
     if (R.debug && s > 6) {                          // Rowerek.debug = true: podpisy obiektow, do kadrow dla grafikow
       const lab = String(sp.t).replace(/^zaslona_/, '') + (sp.h ? ' ' + (+sp.h).toFixed(1) + ' m' : ''), ga = c.globalAlpha;
       c.font = '700 13px ' + FONT_D; const tw = c.measureText(lab).width + 10, ly = sy - (sp.h || 1.6) * s - 24;
@@ -694,8 +727,54 @@ function drawSpriteList(v, T, list, n, time, moving) {
     }
   }
 }
+/* 01.12: lights with depth (world field glowOcclude: true, photo worlds). The lights (fireflies, glowing plants, eyes) still shine
+   above the darkness of the night, but nothing behind a nearer plant or rock shows through it any more. They are drawn at their
+   own depth into a half-size layer; every card drawn after them wipes its own outline out of that layer ('destination-out'), and
+   the layer goes on the picture after the darkness. Cards that cannot touch any light drawn so far are skipped, and so are cards
+   further than 45 m (lights there are faint and small; wiping with every card cost 8 ms a frame at night). R._gw for tests. */
+const GW = { cv: null, c: null, k: 0.4, dmax: 45, on: false, nx: 32, ny: 18, cw: 1, ch: 1, cells: new Uint8Array(32 * 18) };   // cells: where lights were drawn so far
+R._gw = GW;
+function mipDraw(im, x, y, w, h) {
+  if (arguments.length !== 5 || !im || !(im.width > 0)) return DRAW_IMAGE.apply(this, arguments);
+  const t = this.getTransform(); DRAW_IMAGE.call(this, mipFor(im, Math.abs(w) * Math.hypot(t.a, t.b)), x, y, w, h);
+}
+function glowStart(v) {
+  const k = GW.k, w = Math.max(1, Math.round(v.W * k)), h = Math.max(1, Math.round(v.H * k));
+  if (!GW.cv) { GW.cv = document.createElement('canvas'); GW.c = GW.cv.getContext('2d'); GW.c.drawImage = mipDraw; }
+  if (GW.cv.width !== w || GW.cv.height !== h) { GW.cv.width = w; GW.cv.height = h; GW.on = true; }
+  if (GW.on) { GW.c.setTransform(1, 0, 0, 1, 0, 0); GW.c.clearRect(0, 0, w, h); }
+  GW.on = false; GW.cells.fill(0); GW.cw = v.W / GW.nx; GW.ch = v.H / GW.ny;
+}
+function glowCells(x0, y0, x1, y1, mark) {           // mark: note the cells under a light; else: is any light under this rectangle
+  const i0 = Math.max(0, Math.floor(x0 / GW.cw)), i1 = Math.min(GW.nx - 1, Math.floor(x1 / GW.cw));
+  const j0 = Math.max(0, Math.floor(y0 / GW.ch)), j1 = Math.min(GW.ny - 1, Math.floor(y1 / GW.ch));
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const q = j * GW.nx + i; if (mark) GW.cells[q] = 1; else if (GW.cells[q]) return true; }
+  return false;
+}
+function glowDepth(v, T, fn, sp, x, sy, s, time, a) {
+  const g = GW.c, k = GW.k;
+  if (GW.on && v.F / s < GW.dmax) {                 // this card hides the lights behind it (only cards within 45 m: further lights are faint)
+    const h = sp.h != null ? sp.h : 0, r = s * (sp.side ? h * 3.2 : Math.min(sp.w || 8, sp.h != null ? h * 1.2 + 1.5 : 12));   // sp.w is only for culling, often far wider
+    const top = sy - s * (sp.h != null ? Math.max(1.5, h * 1.3 + (sp.y || 0)) : 30);
+    if (glowCells(x - r, top, x + r, sy + s * 0.5, false)) {
+      g.save(); g.setTransform(k * s, 0, 0, k * s, k * x, k * sy); g.globalCompositeOperation = 'destination-out'; g.globalAlpha = 1;
+      R.pass = 'maska';
+      try { fn(g, sp, time, T); } catch (e) { /* the same card already drew itself on the picture */ }
+      R.pass = null; g.restore();
+    }
+  }
+  if (!fn.glow) return;
+  g.save(); g.setTransform(k * s, 0, 0, k * s, k * x, k * sy); g.globalAlpha = a;
+  let drew;
+  try { drew = fn.glow(g, sp, time, T); } catch (e) { console.error('swiatlo "' + sp.t + '" w swiecie ' + T.id, e); fn.glow = null; }
+  g.restore();
+  if (drew === false) return;                        // a light that is off this frame (daytime) does not start the wiping
+  GW.on = true;
+  const r = s * Math.max(0.6, 1.9 * (sp.h || 0.3)), h = s * ((sp.y || 0) + (sp.h || 0) + 0.6);
+  glowCells(x - r, sy - h, x + r, sy + s * 0.3, true);
+}
 /* decals lie flat on the ground: drawn after the band they sit on, squeezed by perspective */
-function drawFlats(v, T, n, time) {
+function drawFlats(v, T, n, time, under) {
   const p = PTS[n], list = placeFor(T, p.i);
   if (!list.length) return;
   const c = v.c, far = PTS[Math.min(n + 1, DRAWN)], near = PTS[n - 1];
@@ -704,7 +783,7 @@ function drawFlats(v, T, n, time) {
   const HZ = T.haze;
   if (HZ) { AER.hz = fogFor(p.dz); AER.r = (HZ.soft || 0) * smooth(HZ.sharp || 14, HZ.blur || 140, p.dz) * v.H / 720; AER.fog = T._fogCss; c.drawImage = aerDraw; }
   for (const sp of list) {
-    const fn = T.sprites[sp.t]; if (!fn || !fn.flat) continue;
+    const fn = T.sprites[sp.t]; if (!fn || !fn.flat || !fn.flat.under !== !under) continue;
     const fl = fn.flat, im = T._img && T._img[fl.img]; if (!im) continue;
     const k = sp.k || 1, hd = fl.d * k / 2 / SEG, w = fl.w * k * p.s;
     const yF = hd > 1 ? syAt(hd) : p.sy + (far.sy - p.sy) * hd, yN = hd > 1 ? syAt(-hd) : p.sy + (near.sy - p.sy) * hd;   // big decals: both edges projected properly
@@ -752,24 +831,30 @@ function drawPointSpritesIn(v, T, n, rz, time) {
    graphics card. Here the CPU only fills a small table (one entry per screen row) and a shader textures every pixel. */
 const GLG = { ok: null, lost: false, gen: 0, cv: null, gl: null, sc: null, sctx: null, prog: null, buf: null, data: null, rows: null, loc: null, an: null, anMax: 0, shown: false };
 const CLIP = new Float32Array(DRAWN + 2);
-const GL_VS = 'attribute vec2 a_p; attribute vec4 a_r; attribute vec2 a_q; varying vec4 v_r; varying vec2 v_q; void main() { v_r = a_r; v_q = a_q; gl_Position = vec4(a_p, 0.0, 1.0); }';
+const GL_VS = 'attribute vec2 a_p; attribute vec4 a_r; attribute vec3 a_q; varying vec4 v_r; varying vec3 v_q; void main() { v_r = a_r; v_q = a_q; gl_Position = vec4(a_p, 0.0, 1.0); }';
 const GL_FS = [
   'precision highp float;',
-  'varying vec4 v_r; varying vec2 v_q;',                       // v_r: px per metre, road centre x, fog, valid; v_q: shore distance, tint
-  'uniform sampler2D u_g, u_rd, u_w;',
-  'uniform vec4 u_gm; uniform vec3 u_z; uniform float u_F; uniform vec3 u_fog; uniform vec3 u_tint; uniform vec4 u_use; uniform vec3 u_wf;',
+  'varying vec4 v_r; varying vec3 v_q;',                       // v_r: px per metre, road centre x, fog, valid; v_q: shore distance, tint, where the second ground starts
+  'uniform sampler2D u_g, u_rd, u_w, u_g2;',
+  'uniform vec4 u_gm; uniform vec3 u_z; uniform float u_F; uniform vec3 u_fog; uniform vec3 u_tint; uniform vec4 u_use; uniform vec3 u_wf; uniform vec3 u_g2m; uniform vec3 u_fm;',
   'void main() {',
   '  if (v_r.w < 0.5) discard;',
   '  float s = v_r.x, xm = (gl_FragCoord.x - v_r.y) / s, dz = u_F / s, px = 1.0 / s;',
   '  vec3 col = texture2D(u_g, vec2(xm * u_gm.x, u_z.x + dz * u_gm.x)).rgb;',
+  '  if (u_g2m.y > 0.5) {',                                     // second ground (tex.ground2, e.g. a beach) from v_q.z metres on the water side; ragged edge from its own picture
+  '    vec3 c2 = texture2D(u_g2, vec2(xm * u_g2m.x, u_g2m.z + dz * u_g2m.x)).rgb;',
+  '    float e2 = xm * u_use.z - v_q.z + (dot(c2, vec3(0.33)) - 0.45) * 2.4;',
+  '    col = mix(col, c2, smoothstep(-0.9, 0.9, e2));',
+  '  }',
   '  vec3 wat = texture2D(u_w, vec2((xm + u_use.w) * u_gm.z, u_z.z + dz * u_gm.z)).rgb;',
   '  float r = xm / (2.0 * u_gm.w) + 0.5;',
   '  vec4 trk = texture2D(u_rd, vec2(clamp(r, 0.0, 1.0), u_z.y + dz * u_gm.y));',
   '  float e = xm * u_use.z - v_q.x;',
-  '  float wm = u_use.y * smoothstep(-px, px, e);',
+  '  float wm = u_use.y * smoothstep(-px - u_fm.y, px + u_fm.y, e);',   // u_fm: foam strength, soft shore (m), wet band darkness (water: { foam: false })
+  '  col *= 1.0 - u_use.y * u_fm.z * smoothstep(-1.6, -0.1, e) * (1.0 - wm);',
   '  col = mix(col, wat, wm);',
-  '  col = mix(col, vec3(0.91, 0.953, 0.988), u_use.y * 0.42 * smoothstep(-0.55 - px, -0.55 + px, e) * (1.0 - smoothstep(0.25 - px, 0.25 + px, e)));',
-  '  col = mix(col, vec3(0.965, 0.984, 1.0), u_use.y * 0.7 * smoothstep(-0.2 - px, -0.2 + px, e) * (1.0 - smoothstep(0.1 - px, 0.1 + px, e)));',
+  '  col = mix(col, vec3(0.91, 0.953, 0.988), u_use.y * u_fm.x * 0.42 * smoothstep(-0.55 - px, -0.55 + px, e) * (1.0 - smoothstep(0.25 - px, 0.25 + px, e)));',
+  '  col = mix(col, vec3(0.965, 0.984, 1.0), u_use.y * u_fm.x * 0.7 * smoothstep(-0.2 - px, -0.2 + px, e) * (1.0 - smoothstep(0.1 - px, 0.1 + px, e)));',
   '  col = mix(col, trk.rgb, u_use.x * trk.a * step(0.0, r) * step(r, 1.0));',
   '  col = mix(col, u_tint, v_q.y);',
   '  col = mix(col, u_fog, v_r.z);',
@@ -783,7 +868,7 @@ function glSetup() {
   const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, GL_VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr);
   if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
   GLG.prog = pr; GLG.buf = gl.createBuffer(); GLG.loc = {};
-  for (const n of ['u_g', 'u_rd', 'u_w', 'u_gm', 'u_z', 'u_F', 'u_fog', 'u_tint', 'u_use', 'u_wf']) GLG.loc[n] = gl.getUniformLocation(pr, n);
+  for (const n of ['u_g', 'u_rd', 'u_w', 'u_g2', 'u_gm', 'u_z', 'u_F', 'u_fog', 'u_tint', 'u_use', 'u_wf', 'u_g2m', 'u_fm']) GLG.loc[n] = gl.getUniformLocation(pr, n);
   for (const n of ['a_p', 'a_r', 'a_q']) GLG.loc[n] = gl.getAttribLocation(pr, n);
   GLG.an = gl.getExtension('EXT_texture_filter_anisotropic'); GLG.anMax = GLG.an ? Math.min(8, gl.getParameter(GLG.an.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 0;
   GLG.gen++;
@@ -809,11 +894,14 @@ function glInit() {
 function glPot(im) {                                          // WebGL 1 repeats and mip-maps only power-of-two pictures
   const p2 = (n) => Math.min(2048, Math.pow(2, Math.round(Math.log2(n))));
   const w = p2(im.width), h = p2(im.height);
-  if (w === im.width && h === im.height) return im;
+  if (w === im.width && h === im.height && !(typeof ImageBitmap !== 'undefined' && im instanceof ImageBitmap)) return im;   // WebGL ignores pixelStorei for an ImageBitmap: copy it through a canvas
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(im, 0, 0, w, h); return cv;
 }
+/* 01.12: textures are made as soon as the ground picture is there; the road, water and second ground join when their pictures
+   arrive. Before, the set was made once: a ride started while a big road picture was still loading had no road all the way. */
 function glTextures(T) {
-  if (T._gl && T._gl.gen === GLG.gen) return T._gl;
+  const X = T._gl;
+  if (X && X.gen === GLG.gen) { if (!X.full) glTexMore(T, X); return X; }
   const G = T.tex, im = T._img || {}, gl = GLG.gl;
   if (!G || !G.ground || !im[G.ground.img]) return null;
   const mk = (img, clampS) => {
@@ -826,9 +914,16 @@ function glTextures(T) {
     if (GLG.an) gl.texParameterf(gl.TEXTURE_2D, GLG.an.TEXTURE_MAX_ANISOTROPY_EXT, GLG.anMax);
     return t;
   };
-  const g = mk(im[G.ground.img], false);
-  T._gl = { gen: GLG.gen, g, r: G.road && im[G.road.img] ? mk(im[G.road.img], true) : null, w: G.water && T.water && im[G.water.img] ? mk(im[G.water.img], false) : null };
+  T._gl = { gen: GLG.gen, mk, g: mk(im[G.ground.img], false), r: null, w: null, g2: null, full: false };
+  glTexMore(T, T._gl);
   return T._gl;
+}
+function glTexMore(T, X) {
+  const G = T.tex, im = T._img || {};
+  if (!X.r && G.road && im[G.road.img]) X.r = X.mk(im[G.road.img], true);
+  if (!X.w && G.water && T.water && im[G.water.img]) X.w = X.mk(im[G.water.img], false);
+  if (!X.g2 && G.ground2 && T.ground2 && im[G.ground2.img]) X.g2 = X.mk(im[G.ground2.img], false);
+  X.full = (!G.road || !!X.r) && (!G.water || !T.water || !!X.w) && (!G.ground2 || !T.ground2 || !!X.g2);
 }
 function glReady(T) { return !!(T.tex && glInit() && !GLG.lost && glTextures(T)); }
 function setLayered(on) {
@@ -850,8 +945,9 @@ function cssRgba(str) {                                       // any CSS colour 
 function glGround(v, T, time) {
   const gl = GLG.gl, cv = GLG.cv, W = v.W, H = v.H, F = v.F, G = T.tex, tx = T._gl;
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-  if (!GLG.rows || GLG.rows.length < H * 6) { GLG.rows = new Float32Array(H * 6); GLG.data = new Float32Array((H + 2) * 16); }
-  const R6 = GLG.rows, D = GLG.data; R6.fill(0, 0, H * 6);
+  if (!GLG.rows || GLG.rows.length < H * 7) { GLG.rows = new Float32Array(H * 7); GLG.data = new Float32Array((H + 2) * 18); }
+  const R6 = GLG.rows, D = GLG.data; R6.fill(0, 0, H * 7);
+  const g2 = tx.g2 ? T.ground2 : null;                         // second ground: where it starts across the road, per row
   const wd = tx.w ? T.water : null, wf = wd && typeof wd.from === 'function';
   let topY = H, tint = null;
   for (let n = 1; n <= DRAWN && topY > 0; n++) {              // near to far; a row belongs to the nearest band that covers it
@@ -861,27 +957,31 @@ function glGround(v, T, time) {
     if (yHi >= yLo) continue;
     const fa = wd ? (wf ? wd.from(a.z) : wd.from) : 0, fb = wd ? (wf ? wd.from(b.z) : wd.from) : 0;
     const tn = T.tint ? T.tint(b.z) : null, ta = tn ? (tint = cssRgba(tn))[3] : 0, hB = a.sy - b.sy;
+    const ga = g2 ? g2(a.z) : 1e4, gb = g2 ? g2(b.z) : 1e4;
     for (let j = Math.ceil(yHi - 0.5), je = Math.min(H, Math.ceil(yLo - 0.5)); j < je; j++) {
-      const t = (j + 0.5 - b.sy) / hB, s = b.s + (a.s - b.s) * t, o = j * 6;
-      R6[o] = s; R6[o + 1] = b.sx + (a.sx - b.sx) * t; R6[o + 2] = fogFor(F / s); R6[o + 3] = 1; R6[o + 4] = fb + (fa - fb) * t; R6[o + 5] = ta;
+      const t = (j + 0.5 - b.sy) / hB, s = b.s + (a.s - b.s) * t, o = j * 7;
+      R6[o] = s; R6[o + 1] = b.sx + (a.sx - b.sx) * t; R6[o + 2] = fogFor(F / s); R6[o + 3] = 1; R6[o + 4] = fb + (fa - fb) * t; R6[o + 5] = ta; R6[o + 6] = gb + (ga - gb) * t;
     }
     topY = Math.min(topY, b.sy);
   }
   for (let j = -1, o = 0; j <= H; j++) {                        // two vertices per screen row, plus one extra row above and below
-    const jj = j < 0 ? 0 : j >= H ? H - 1 : j, y = j < 0 ? 1 : j >= H ? -1 : 1 - 2 * (j + 0.5) / H, r = jj * 6;
-    for (let k = 0; k < 2; k++) { D[o++] = k ? 1 : -1; D[o++] = y; D[o++] = R6[r]; D[o++] = R6[r + 1]; D[o++] = R6[r + 2]; D[o++] = R6[r + 3]; D[o++] = R6[r + 4]; D[o++] = R6[r + 5]; }
+    const jj = j < 0 ? 0 : j >= H ? H - 1 : j, y = j < 0 ? 1 : j >= H ? -1 : 1 - 2 * (j + 0.5) / H, r = jj * 7;
+    for (let k = 0; k < 2; k++) { D[o++] = k ? 1 : -1; D[o++] = y; D[o++] = R6[r]; D[o++] = R6[r + 1]; D[o++] = R6[r + 2]; D[o++] = R6[r + 3]; D[o++] = R6[r + 4]; D[o++] = R6[r + 5]; D[o++] = R6[r + 6]; }
   }
   const L = GLG.loc, camZ = v.camZ, fr = (x) => x - Math.floor(x);
   const mg = G.ground.m || 6, mr = (G.road && G.road.m) || 4, mw = (G.water && G.water.m) || 8;
   gl.viewport(0, 0, W, H); gl.disable(gl.BLEND); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.useProgram(GLG.prog);
-  gl.bindBuffer(gl.ARRAY_BUFFER, GLG.buf); gl.bufferData(gl.ARRAY_BUFFER, D.subarray(0, (H + 2) * 16), gl.DYNAMIC_DRAW);
-  gl.enableVertexAttribArray(L.a_p); gl.vertexAttribPointer(L.a_p, 2, gl.FLOAT, false, 32, 0);
-  gl.enableVertexAttribArray(L.a_r); gl.vertexAttribPointer(L.a_r, 4, gl.FLOAT, false, 32, 8);
-  gl.enableVertexAttribArray(L.a_q); gl.vertexAttribPointer(L.a_q, 2, gl.FLOAT, false, 32, 24);
+  gl.bindBuffer(gl.ARRAY_BUFFER, GLG.buf); gl.bufferData(gl.ARRAY_BUFFER, D.subarray(0, (H + 2) * 18), gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(L.a_p); gl.vertexAttribPointer(L.a_p, 2, gl.FLOAT, false, 36, 0);
+  gl.enableVertexAttribArray(L.a_r); gl.vertexAttribPointer(L.a_r, 4, gl.FLOAT, false, 36, 8);
+  gl.enableVertexAttribArray(L.a_q); gl.vertexAttribPointer(L.a_q, 3, gl.FLOAT, false, 36, 24);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tx.g); gl.uniform1i(L.u_g, 0);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tx.r || tx.g); gl.uniform1i(L.u_rd, 1);
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, tx.w || tx.g); gl.uniform1i(L.u_w, 2);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, tx.g2 || tx.g); gl.uniform1i(L.u_g2, 3);
+  const m2 = (G.ground2 && G.ground2.m) || mg;
+  gl.uniform3f(L.u_g2m, 1 / m2, g2 ? 1 : 0, fr(camZ / m2));
   gl.uniform4f(L.u_gm, 1 / mg, 1 / mr, 1 / mw, RW);
   gl.uniform3f(L.u_z, fr(camZ / mg), fr(camZ / mr), fr((camZ + ((G.water && G.water.drift) || 0) * time) / mw));
   gl.uniform1f(L.u_F, F);
@@ -890,6 +990,8 @@ function glGround(v, T, time) {
   gl.uniform4f(L.u_use, tx.r ? 1 : 0, wd ? 1 : 0, wd && wd.side < 0 ? -1 : 1, Math.sin(time * 0.5) * 0.15);
   const wfd = wd && wd.fade;                                   // water: { fade: [from m, to m] } far water goes transparent
   gl.uniform3f(L.u_wf, wfd ? wfd[0] : 1, wfd ? wfd[1] : 2, wfd ? 1 : 0);
+  const bez = wd && wd.foam === false;                        // 01.12: water: { foam: false } no white lines; soft wet shore instead (dzungla)
+  gl.uniform3f(L.u_fm, bez ? 0 : 1, bez ? (wd.soft != null ? wd.soft : 0.3) : 0, bez ? (wd.wet != null ? wd.wet : 0.25) : 0);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, (H + 2) * 2);
 }
 function drawBand(v, T, a, b, time) {
@@ -905,8 +1007,7 @@ function drawBand(v, T, a, b, time) {
     const ea = a.sx + sg * (wf ? wd.from(a.z) : wd.from) * a.s, eb = b.sx + sg * (wf ? wd.from(b.z) : wd.from) * b.s;
     c.fillStyle = mix(wd._c[((b.i + Math.floor(time * 2)) >> 1) & 1], T._fog, fogT);
     quad(c, X, yA, ea, yA, eb, yB, X, yB);
-    c.fillStyle = mix(wd._foam, T._fog, fogT);
-    quad(c, ea, yA, ea - sg * 0.35 * a.s, yA, eb - sg * 0.35 * b.s, yB, eb, yB);
+    if (wd.foam !== false) { c.fillStyle = mix(wd._foam, T._fog, fogT); quad(c, ea, yA, ea - sg * 0.35 * a.s, yA, eb - sg * 0.35 * b.s, yB, eb, yB); }
   }
   const alt = T.stripe === 1 ? (b.i & 1) : ((b.i >> 1) & 1);
   c.fillStyle = mix(T._road[alt], T._fog, fogT);
@@ -1006,9 +1107,11 @@ function renderScene(v, T, rz, spd, time, crank) {
   const camZ = rz - CAM_BACK;
   const camY = groundAt(camZ, T) * 0.4 + groundAt(rz, T) * 0.6 + CAM_H;
   v.camZ = camZ; v.camY = camY;
-  const HZ = T.haze; FOGN = HZ ? (HZ.near != null ? HZ.near : 8) : 25; FOGP = HZ ? (HZ.pow || 1) : 1.35; FOGM = HZ ? (HZ.max || 0.8) : 0.88;
+  const HZ = T.haze; FOGN = HZ ? (HZ.near != null ? HZ.near : 8) : 25; FOGP = HZ ? (HZ.pow || 1) : 1.35; FOGM = HZ ? (HZ.max || 0.8) : 0.88; FOGF = Math.max(FOGN + 1, (HZ && HZ.far) || DRAWN * SEG);
+  SILB = 0;                                          // recolour budget of silFor, per frame
   const SH = T.shadows; SUN.on = !!SH;
   if (SH) { SUN.kx = SH.x != null ? SH.x : 0.6; SUN.kz = SH.z != null ? SH.z : 0.9; SUN.a0 = SH.a || 0.28; SUN.rgb = SH.color || '30,55,95'; SUN.col = 'rgb(' + SUN.rgb + ')'; SUN.a = SUN.a0; SUN.kxe = SUN.kx; }
+  SUN.under = R.shadowUnder = !!(SH && SH.under && lay);   // a world's own ground shadows (plama) follow it: Rowerek.shadowUnder
   collectDynamic(T, rz, time, spd);
   drawBackground(v, T, time);
   if (T.tex) {                                     // photo worlds: the haze at the horizon melts into the far ground
@@ -1037,11 +1140,13 @@ function renderScene(v, T, rz, spd, time, crank) {
   v.shade = shadeK;                                  // the snow overlay stops in a cave too
   v.lateTok = shadeK > 0.01 ? [] : null;
   v.glow = T.glow ? [] : null;                       // swiat ze swiatlami: obiekty z fn.glow swieca nad zaciemnieniem
+  v.gw = !!(T.glow && T.glowOcclude && lay); if (v.gw) glowStart(v);
   if (lay) {                                         // photo world: ground in WebGL, everything standing on it on the top canvas
     c = v.c = v.top; c.clearRect(0, 0, W, H);
     glGround(v, T, time);
     let m = PTS[0].sy; for (let n = 1; n <= DRAWN; n++) { CLIP[n] = m; if (PTS[n].sy < m) m = PTS[n].sy; }
   }
+  if (flats && lay) for (let n = DRAWN; n >= 1; n--) drawFlats(v, T, n, time, true);   // decals that lie under everything (30.11)
   for (let n = DRAWN; n >= 1; n--) {
     drawPointSprites(v, T, n, rz, time);
     if (!lay) drawBand(v, T, PTS[n - 1], PTS[n], time);
@@ -1056,6 +1161,10 @@ function renderScene(v, T, rz, spd, time, crank) {
       c.globalAlpha = 1 - smooth(LATE_DZ - 12, LATE_DZ, PTS[n].dz); drawCollectible(c, PTS[n], tok, time); c.globalAlpha = 1;
     }
     v.lateTok = null;
+  }
+  if (v.gw) {                                        // 01.12: warstwa swiatel z glebia, nad zaciemnieniem
+    if (GW.on) { c.save(); c.globalCompositeOperation = 'lighter'; c.drawImage(GW.cv, 0, 0, W, H); c.restore(); }
+    v.gw = false; v.glow = null;
   }
   if (v.glow) {                                      // swiatla (swietliki, swiecace rosliny, oczy): nad zaciemnieniem, w kolejnosci glebi
     for (const e of v.glow) {
@@ -1390,7 +1499,7 @@ function updateSoundInfo() {
 
 /* ================= Bluetooth sensor ================= */
 const SVC_CSC = 0x1816, CH_CSC = 0x2a5b, SVC_FTMS = 0x1826, CH_IBD = 0x2ad2, SVC_BATT = 0x180f, CH_BATT = 0x2a19;
-const BT = { device: null, status: 'off', msg: 'Nie połączono', name: '', battery: null, mode: '', src: '', prevW: null, prevC: null, lastWheel: 0, lastCrank: 0, lastMsg: 0, wheelV: 0, cadence: 0, ftmsV: 0, tries: 0 };
+const BT = { device: null, status: 'off', msg: 'Nie połączono', name: '', battery: null, mode: '', src: '', prevW: null, prevC: null, lastWheel: 0, lastCrank: 0, lastMsg: 0, wheelV: 0, cadence: 0, ftmsV: 0, tries: 0, cStale: 0, wStale: 0, cadRef: 0, wheelRef: 0 };
 const inIframe = (() => { try { return window.top !== window.self; } catch (e) { return true; } })();
 
 function btEnv() {
@@ -1469,6 +1578,9 @@ function scheduleReconnect() {
 }
 function circM() { return clamp(+settings.circ || 1270, 300, 3000) / 1000; }
 function gearRatio() { return clamp(+settings.ratio || 1.75, 0.5, 5); }
+/* Doladowanie (2.12.2026): powyzej 8 km/h predkosc z czujnika rosnie szybciej niz liniowo, v * (v / 8 km/h)^(boost / 100).
+   0% = jak wczesniej. Nogi Kajtka na ekranie dalej kreca sie z prawdziwa kadencja. */
+function boostV(v) { const p = clamp(+settings.boost || 0, 0, 150) / 100, v0 = 8 / 3.6; return (p > 0 && v > v0) ? v * Math.pow(v / v0, p) : v; }
 function onCSC(ev) {
   const dv = ev.target.value, now = nowS();
   let o = 0; const f = dv.getUint8(o); o += 1;
@@ -1477,7 +1589,8 @@ function onCSC(ev) {
     const revs = dv.getUint32(o, true), t = dv.getUint16(o + 4, true); o += 6;
     if (BT.prevW) {
       const dr = (revs - BT.prevW.revs) >>> 0, dtt = ((t - BT.prevW.t) & 0xffff) / 1024;
-      if (dr > 0 && dr < 60 && dtt > 0) { BT.wheelV = dr * circM() / dtt; BT.lastWheel = now; }
+      if (dr > 0 && dr < 60 && dtt > 0) { BT.wheelV = BT.wheelRef = dr * circM() / dtt; BT.lastWheel = now; BT.wStale = 0; }
+      else if (dr === 0 && BT.lastWheel) BT.wStale = now - BT.lastWheel;   // powiadomienie bez nowego obrotu
     }
     BT.prevW = { revs, t };
     if (!BT.src || BT.src === 'kadencja') BT.src = 'obroty koła';
@@ -1486,7 +1599,8 @@ function onCSC(ev) {
     const crev = dv.getUint16(o, true), ct = dv.getUint16(o + 2, true); o += 4;
     if (BT.prevC) {
       const dr = (crev - BT.prevC.revs) & 0xffff, dtt = ((ct - BT.prevC.t) & 0xffff) / 1024;
-      if (dr > 0 && dr < 20 && dtt > 0) { BT.cadence = dr * 60 / dtt; BT.lastCrank = now; }
+      if (dr > 0 && dr < 20 && dtt > 0) { BT.cadence = BT.cadRef = dr * 60 / dtt; BT.lastCrank = now; BT.cStale = 0; }
+      else if (dr === 0 && BT.lastCrank) BT.cStale = now - BT.lastCrank;   // powiadomienie bez nowego obrotu
     }
     BT.prevC = { revs: crev, t: ct };
     if (!(f & 1)) BT.src = 'kadencja';
@@ -1502,11 +1616,23 @@ function sensorSpeed(now) {
   if (BT.mode === 'ftms') return now - BT.lastMsg < 3 ? BT.ftmsV : 0;
   const wheelAge = now - BT.lastWheel, crankAge = now - BT.lastCrank;
   const hasWheel = BT.prevW !== null && wheelAge < 6;
+  /* Szybkie hamowanie (2.12.2026): czujnik wysyla powiadomienie co ok. 0,6 s, tez bez nowego obrotu. Takie powiadomienie
+     dowodzi, ze od ostatniego obrotu minelo co najmniej cStale s, wiec kadencja nie moze byc wieksza niz 60 / cStale.
+     Zgubione powiadomienia nie daja falszywych spadkow. Stara regula (stoj po 2,2 s): Rowerek.sensorFast = false. */
+  const fast = R.sensorFast !== false, silent = now - BT.lastMsg > 2.5;
   if (!hasWheel && BT.prevC) {
-    if (crankAge > 2.2) BT.cadence = 0;
+    if (!fast) { if (crankAge > 2.2) BT.cadence = 0; }
+    else if (BT.cadence > 0) {
+      if (BT.cStale > 0) BT.cadence = Math.min(BT.cadence, 60 / BT.cStale);
+      if (silent || BT.cadence < 12 || BT.cadence < 0.6 * BT.cadRef) BT.cadence = 0;
+    }
     return BT.cadence / 60 * gearRatio() * circM();
   }
-  if (wheelAge > 1.8) { const bound = circM() / (wheelAge - 0.6); if (bound < BT.wheelV) BT.wheelV = bound; if (BT.wheelV < 0.4) BT.wheelV = 0; }
+  if (!fast) { if (wheelAge > 1.8) { const bound = circM() / (wheelAge - 0.6); if (bound < BT.wheelV) BT.wheelV = bound; if (BT.wheelV < 0.4) BT.wheelV = 0; } }
+  else if (BT.wheelV > 0) {
+    if (BT.wStale > 0) BT.wheelV = Math.min(BT.wheelV, circM() / BT.wStale);
+    if (silent || BT.wheelV < 0.4 || BT.wheelV < 0.6 * BT.wheelRef) BT.wheelV = 0;
+  }
   return BT.wheelV;
 }
 async function btTryRemembered() {
@@ -1751,7 +1877,7 @@ function frame(ms) {
   time += dt;
   const now = nowS();
   let target;
-  if (BT.status === 'on') target = sensorSpeed(now);
+  if (BT.status === 'on') target = boostV(sensorSpeed(now));
   else {
     if (simFixed > 0) simV += (simFixed / 3.6 - simV) * Math.min(1, dt * 2);
     else if (pedalHeld) simV += (16 / 3.6 - simV) * Math.min(1, dt * 1.3);
@@ -1759,7 +1885,7 @@ function frame(ms) {
     target = simV;
   }
   target = Math.min(target, clamp(+settings.maxKmh || 35, 5, 80) / 3.6);
-  const tau = target > worldV ? 0.35 : 0.7;
+  const tau = (BT.status === 'on' && R.sensorFast !== false) ? 0.25 : (target > worldV ? 0.35 : 0.7);   // czujnik: szybsza reakcja w obie strony
   worldV += (target - worldV) * (1 - Math.exp(-dt / tau));
   if (target === 0 && worldV < 0.05) worldV = 0;
 
@@ -1859,7 +1985,7 @@ function bindUi() {
     $('#vidInfo').textContent = vFiles.length ? (vFiles.length === 1 ? 'Wybrano: ' + vFiles[0].name : 'Wybrano plików: ' + vFiles.length) : 'Nie wybrano filmu.';
     if (vFiles.length) $('#startWarn').hidden = true;
   });
-  bindNum('#sCirc', 'circ', 600, 2400); bindNum('#sRatio', 'ratio', 0.8, 4); bindNum('#sMax', 'maxKmh', 10, 60); bindNum('#sMile', 'milestone', 50, 2000); bindNum('#recKmh', 'recKmh', 2, 60); bindNum('#sGap', 'letterGap', 8, 200);
+  bindNum('#sCirc', 'circ', 600, 2400); bindNum('#sRatio', 'ratio', 0.8, 4); bindNum('#sMax', 'maxKmh', 10, 60); bindNum('#sBoost', 'boost', 0, 150); bindNum('#sMile', 'milestone', 50, 2000); bindNum('#recKmh', 'recKmh', 2, 60); bindNum('#sGap', 'letterGap', 8, 200);
   $('#sName').value = settings.name;
   $('#sName').addEventListener('input', () => { settings.name = $('#sName').value.slice(0, 20); saveSettings(); });
   $('#sSound').checked = !!settings.sound;
@@ -1923,9 +2049,80 @@ R.sound = () => WS.W ? {                                                        
   music: WS.m ? { track: WS.m.list[WS.m.k].split('/').pop(), t: +WS.m.p[WS.m.i].a.currentTime.toFixed(1), dur: WS.m.p[WS.m.i].a.duration, err: WS.m.p[WS.m.i].a.error && WS.m.p[WS.m.i].a.error.code } : null
 } : null;
 R.musicSeek = (sec) => { const M = WS.m; if (!M) return; const a = M.p[M.i].a; a.currentTime = sec < 0 ? Math.max(0, a.duration + sec) : sec; };   // test petli muzyki: Rowerek.musicSeek(-12)
-R.state = () => ({ state, kmh: worldV * 3.6, dist: ride.dist, stars: ride.stars, words: ride.words, letters: ride.letters, world: settings.world, bt: BT.status, worlds: R.order.slice(), sounds: Object.keys(Snd.files).length });
+R.state = () => ({ state, kmh: worldV * 3.6, cad: BT.cadence, src: BT.src, dist: ride.dist, stars: ride.stars, words: ride.words, letters: ride.letters, world: settings.world, bt: BT.status, worlds: R.order.slice(), sounds: Object.keys(Snd.files).length });
 R.sim = (kmh) => { simFixed = clamp(+kmh || 0, 0, 60); };
 R.jump = (m) => { riderZ = Math.max(0, +m || 0); };   // podglad dowolnego miejsca trasy przy budowaniu planszy
+
+/* ===== panel deweloperski (30.11, prosba Jakuba): suwak calej trasy zamiast dojezdzania do miejsca =====
+   Klawisz ` (nad Tab) albo Rowerek.dev() w konsoli; ?dev w adresie otwiera go od razu po starcie jazdy.
+   Suwak "Miejsce" przestawia Kajtka na dowolny metr petli (to samo okrazenie). Swiat z polem doba (dlugosc cyklu pory dnia
+   w metrach) dostaje drugi suwak "Pora dnia": ustawia R.devPora, a swiat bierze ja zamiast pory liczonej z drogi.
+   Strefy (zones) sa przyciskami pod suwakiem. Plansze bez tych pol maja sam suwak miejsca. */
+R.devPora = null;
+const DEV = { el: null, drag: false, W: null };
+function devZones(T) {
+  const out = [];
+  if (T && T.zones) for (const k in T.zones) { const v = T.zones[k]; if (Array.isArray(v) && v.length >= 2 && isFinite(v[0])) out.push([k, +v[0], +v[1]]); }
+  return out.sort((a, b) => a[1] - b[1]);
+}
+function devBuild() {
+  const T = ride.world || selectedWorld(); DEV.W = T;
+  const L = (T && T.loop) || 3000, D = T && T.doba;
+  if (DEV.el) DEV.el.remove();
+  const el = DEV.el = document.createElement('div'); el.id = 'devPanel';
+  el.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:60;background:rgba(20,26,30,.95);color:#f2f2ea;font:13px/1.3 system-ui,sans-serif;padding:10px 14px 8px;border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.35)';
+  const zb = devZones(T).map(([k, a]) => '<button data-z="' + a + '" style="position:absolute;left:' + (a / L * 100).toFixed(2) + '%;top:0;transform:translateX(-2px);font:11px system-ui;padding:1px 5px;border:0;border-radius:5px;background:#3c4a52;color:#fff;cursor:pointer;white-space:nowrap">' + k + '</button>').join('');
+  const pory = (T && T.pory) || [];
+  el.innerHTML =
+    '<div style="display:flex;gap:12px;align-items:center;margin-bottom:6px"><b style="font-weight:600">Podgląd trasy</b><span id="devInfo" style="opacity:.85"></span>' +
+    '<span style="margin-left:auto;display:flex;gap:6px;align-items:center">prędkość <button data-v="0">0</button><button data-v="8">8</button><button data-v="15">15</button><button data-v="25">25</button> km/h ' +
+    '<label style="margin-left:8px"><input type="checkbox" id="devDbg"> podpisy</label><button id="devX" style="margin-left:8px">✕</button></span></div>' +
+    '<input type="range" id="devZ" min="0" max="' + L + '" step="1" style="width:100%">' +
+    '<div style="position:relative;height:22px;margin:0 0 4px">' + zb + '</div>' +
+    (D ? '<div style="display:flex;gap:10px;align-items:center"><label><input type="checkbox" id="devAuto" checked> pora z trasy</label>' +
+         '<input type="range" id="devP" min="0" max="' + D + '" step="5" style="flex:1" disabled><span id="devPI" style="min-width:150px"></span></div>' : '');
+  for (const b of el.querySelectorAll('button')) if (!b.style.cssText) b.style.cssText = 'font:12px system-ui;padding:2px 7px;border:0;border-radius:6px;background:#56656d;color:#fff;cursor:pointer';
+  document.body.append(el);
+  const zr = el.querySelector('#devZ');
+  const go = (m) => { const base = riderZ - (((riderZ % L) + L) % L); R.jump(base + clamp(m, 0, L - 0.01)); };
+  zr.addEventListener('input', () => { DEV.drag = true; go(+zr.value); });
+  zr.addEventListener('change', () => { DEV.drag = false; });
+  el.querySelectorAll('button[data-z]').forEach((b) => b.addEventListener('click', () => { go(+b.dataset.z); zr.value = b.dataset.z; }));
+  el.querySelectorAll('button[data-v]').forEach((b) => b.addEventListener('click', () => R.sim(+b.dataset.v)));
+  el.querySelector('#devX').addEventListener('click', () => R.dev(false));
+  const dbg = el.querySelector('#devDbg'); dbg.checked = !!R.debug; dbg.addEventListener('change', () => { R.debug = dbg.checked; });
+  if (D) {
+    const au = el.querySelector('#devAuto'), pr = el.querySelector('#devP');
+    const nazwa = (d) => { let n = ''; for (const p of pory) if (d >= p[0]) n = p[1]; return n; };
+    const show = () => { const d = R.devPora != null ? R.devPora : (((riderZ % D) + D) % D); el.querySelector('#devPI').textContent = Math.round(d) + ' m cyklu' + (nazwa(d) ? ', ' + nazwa(d) : ''); };
+    DEV.showP = show;
+    au.addEventListener('change', () => { pr.disabled = au.checked; R.devPora = au.checked ? null : +pr.value; show(); });
+    pr.addEventListener('input', () => { R.devPora = +pr.value; show(); });
+    pr.value = ((riderZ % D) + D) % D;
+  } else DEV.showP = null;
+  R.sim(0);
+}
+function devTick() {
+  if (!DEV.el) return;
+  if (state !== 'ride') { R.dev(false); return; }
+  const T = DEV.W, L = (T && T.loop) || 3000, m = ((riderZ % L) + L) % L;
+  if (!DEV.drag) DEV.el.querySelector('#devZ').value = m;
+  let zn = ''; for (const [k, a, b] of devZones(T)) if (m >= a && m < b) zn = zn ? zn + ', ' + k : k;
+  DEV.el.querySelector('#devInfo').textContent = Math.round(m) + ' m' + (zn ? ' (' + zn + ')' : '') + ', okrążenie ' + (Math.floor(riderZ / L) + 1) + ', ' + Math.round(worldV * 3.6) + ' km/h';
+  if (DEV.showP) DEV.showP();
+}
+R.dev = (on) => {
+  if (on === undefined) on = !DEV.el;
+  if (!on) { if (DEV.el) DEV.el.remove(); DEV.el = null; R.devPora = null; return false; }
+  if (state !== 'ride') startRide();
+  devBuild(); return true;
+};
+setInterval(devTick, 150);
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) || '';
+  if (e.code === 'Backquote' && tag !== 'TEXTAREA' && !(tag === 'INPUT' && e.target.type === 'text')) { e.preventDefault(); R.dev(); }
+});
+if (/[?&]dev\b/.test(location.search)) R.on && R.on('tick', function devAuto() { if (state === 'ride' && !DEV.el && !devAuto.done) { devAuto.done = true; R.dev(true); } });
 R.select = selectWorld;
 R.startRide = startRide; R.endRide = endRide;
 R.start = () => {
