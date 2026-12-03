@@ -200,6 +200,7 @@ kbd{font-family:var(--font-body);font-weight:800;font-size:12.5px;background:#ff
       <label class="f" for="sCirc">Obwód koła (mm)<input type="number" id="sCirc" min="600" max="2400" step="5"></label>
       <label class="f" for="sRatio">Przełożenie (zębatka przód / tył)<input type="number" id="sRatio" min="0.8" max="4" step="0.05"></label>
       <label class="f" for="sMax">Maks. prędkość (km/h)<input type="number" id="sMax" min="10" max="60" step="1"></label>
+      <label class="f" for="sBoost">Szybciej przy szybkim kręceniu (%)<input type="number" id="sBoost" min="0" max="150" step="10"></label>
       <label class="f" for="sMile">Brama co (m)<input type="number" id="sMile" min="50" max="2000" step="50"></label>
       <label class="f" for="sGap">Litera co (m)<input type="number" id="sGap" min="8" max="200" step="1"></label>
       <label class="chk" for="sSound"><input type="checkbox" id="sSound"> Dźwięki</label>
@@ -207,12 +208,12 @@ kbd{font-family:var(--font-body);font-weight:800;font-size:12.5px;background:#ff
       <label class="chk" for="sVoice"><input type="checkbox" id="sVoice"> Czytaj litery i słowa na głos</label>
     </div>
     <p class="note" id="soundInfo" style="margin-top:10px"></p>
-    <p class="note" style="margin-top:6px">KUbikes 16 z oponą 16 × 1,75 ma obwód ok. 1270 mm (najdokładniej: przetocz rower o jeden obrót i zmierz). Przełożenie liczy się tylko z czujnikiem na korbie: zęby z przodu podzielone przez zęby z tyłu (KUbikes 16: 28 / 16 = 1,75).</p>
+    <p class="note" style="margin-top:6px">KUbikes 16 z oponą 16 × 1,75 ma obwód ok. 1270 mm (najdokładniej: przetocz rower o jeden obrót i zmierz). Przełożenie liczy się tylko z czujnikiem na korbie: zęby z przodu podzielone przez zęby z tyłu (KUbikes 16: 28 / 16 = 1,75). "Szybciej przy szybkim kręceniu": powyżej 8 km/h gra przyspiesza mocniej niż pedały (0 = równo z pedałami, 50 = 120 obr./min daje ok. 23 zamiast 16 km/h).</p>
   </details>
 </main>
 
 <script>window.ROWEREK_WEB = {"lazy": true, "auto": true, "thumbs": {"wyspa-kajo-2d5": "miniatury/wyspa-kajo-2d5.jpg?v=34b4f1ca"}, "worlds": ["wyspa-kajo-2d5"]};</script>
-<script src="js/silnik.js?v=b6e57302"></script>
+<script src="js/silnik.js?v=1d647da8"></script>
 <script>Rowerek.start();</script>
 </body>
 </html>
