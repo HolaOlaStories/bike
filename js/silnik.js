@@ -21,7 +21,8 @@ const store = {
 };
 const DEFAULTS = {
   name: 'Kajtek', circ: 1270, ratio: 1.75, maxKmh: 35, boost: 50, sound: true, music: true, voice: true, recKmh: 12, world: 'las', milestone: 250,
-  collect: 'litery', words: 'KA-JE-TAN\nTA-TA KU-BA\nMA-MA O-LA', letterGap: 20
+  collect: 'litery', words: 'KA-JE-TAN\nTA-TA KU-BA\nMA-MA O-LA', letterGap: 20,
+  wordsSrc: 'plansza'   // 06.12.2026: 'plansza' = slowa planszy (pole slowa w swiat.js), gdy plansza je ma; 'wlasne' = zawsze te z pola tekstowego
 };
 const settings = Object.assign({}, DEFAULTS, store.get('settings', {}));
 if (settings.circ === 1200) settings.circ = 1270;   // stary domyslny obwod; KUbikes 16 (Kenda 16 x 1,75, os 20,5 cm nad podloga) ma ok. 1270 mm, zebatki 28/16
@@ -208,7 +209,7 @@ R.registerWorld = (w) => {
   R.worlds[w.id] = w;
   if (w.type === 'road') prepRoad(w);
   if (w._lazy && booted && selectedWorld() === w) ensureWorld(w);           // takze pierwsza plansza, gdy zapisanej nie ma
-  if (booted) { clearTimeout(cardsTimer); cardsTimer = setTimeout(buildWorldCards, 30); }
+  if (booted) { clearTimeout(cardsTimer); cardsTimer = setTimeout(buildWorldCards, 30); if (w.slowa && selectedWorld() === w) setTimeout(() => { rebuildWords(); showWordsUi(); }, 40); }
 };
 R.registerDriver = (type, d) => { R.drivers[type] = d; };
 
@@ -237,10 +238,16 @@ function placeFor(T, i) {
 /* ================= collectibles: letters / syllables / stars ================= */
 const TILE_COLORS = ['#e8475f', '#2a7fd4', '#2f9e58', '#ff7a1a', '#8a55d6', '#0e9aa0'];
 let words = [], cycle = [];
+/* 06.12.2026: plansza moze miec wlasne slowa (pole slowa: 'MA-MA O-LA\nKA-JO...', ten sam zapis co w polu tekstowym)
+   i obrazki do slow (pole obrazki: { KAJO: { img: 'kajo_macha', podpis: 'PINGWIN_KAJO' } }; img = klucz z assets,
+   podpis = nagranie dzwieki/podpisy/<podpis>). Bez tych pol wszystko dziala jak dotad. */
+function wordsWorld() { const W = selectedWorld(); return W && W.slowa && settings.wordsSrc !== 'wlasne' ? W : null; }
+function wordsText() { const W = wordsWorld(); return W ? W.slowa : settings.words; }
+function wordExtra(W, label) { const o = W && W.obrazki; return o ? o[normKey(label)] || null : null; }
 function parseWords() {
   const mode = settings.collect, out = [];
   if (mode === 'gwiazdki') return out;
-  for (const raw of String(settings.words || '').split(/\n+/)) {
+  for (const raw of String(wordsText() || '').split(/\n+/)) {
     const line = raw.trim().toLocaleUpperCase('pl-PL');
     if (!line) continue;
     const tokens = [], labels = [];
@@ -256,7 +263,7 @@ function parseWords() {
       if (lab) labels.push(lab);
     });
     if (tokens.length && tokens.length <= 16) out.push({ label: labels.join(' '), tokens });
-    if (out.length >= 12) break;
+    if (out.length >= 16) break;                                    // 06.12: 12 -> 16 slow (Lodowa wyspa ma 13)
   }
   return out;
 }
@@ -1319,6 +1326,8 @@ function preloadSounds(worldId) {
   const kind = settings.collect === 'sylaby' ? 'sylaby' : 'litery';
   for (const e of cycle) want.push(kind + '/' + normKey(e.s));
   for (const w of words) want.push('slowa/' + normKey(w.label));
+  const WW = wordsWorld();
+  for (const w of words) { const x = wordExtra(WW, w.label); if (x && x.podpis) want.push('podpisy/' + normKey(x.podpis)); }
   for (const key of want) { const url = Snd.files[key]; if (url) getBuffer(url).catch(() => {}); }
 }
 function startAmbient(worldId) {
@@ -1364,6 +1373,10 @@ function setWind(spd) { if (!actx || !windGain) return; windGain.gain.setTargetA
    { beds: { klucz: 0..1 }, roll: 0..1, cave: 0..1 (poglos i stlumienie), wind: 0..1 (szum wiatru z silnika), shots: { klucz: [ile na sekunde, glosnosc, rozrzut L/P 0..1] } }.
    music to plik albo lista plikow (graja po kolei w kolko). Muzyka gra z dwoch elementow audio, ktore zachodza na siebie
    na koncu utworu (WS_XF s), wiec przejscie do nastepnego utworu albo powrot do pierwszego nie ma dziury.
+   06.12: music moze byc tez obiektem { klucz: lista } (np. { dzien: [...], noc: [...] }). Kazda lista gra osobno, a mix(st) zwraca
+   music: { klucz: 0..1 } (glosnosc listy, zmiana plynna); lista z 0 dluzej niz 4 s staje i rusza dalej od tego miejsca, gdy znow ma glos.
+   shots: { klucz: [ile na sekunde, glosnosc, rozrzut, srodek L/P -1..1] }; czwarte pole opcjonalne (zwierze po lewej albo po prawej),
+   Infinity jako pierwsze pole = zagraj raz teraz.
    Gdy czytany jest glos (litera, slowo), muzyka i tla cichna na chwile. Swiat bez pola sound gra jak dotad tlo/<id> z folderu dzwieki. */
 const WS = { W: null, windK: 1, beds: {}, last: {} };
 const WS_XF = 8;
@@ -1397,11 +1410,17 @@ function startWorldSound(W) {
   }
   if (S.music) {
     WS.mus = actx.createGain(); WS.mus.gain.value = settings.music ? (S.musicVol == null ? 0.3 : S.musicVol) : 0; WS.mus.connect(WS.duck);
-    const list = (Array.isArray(S.music) ? S.music : [S.music]).map(url);
-    const mk = (src) => { const a = new Audio(src); a.preload = 'auto'; const g = actx.createGain(); g.gain.value = 0; g.connect(WS.mus);
+    const grupy = (typeof S.music === 'object' && !Array.isArray(S.music)) ? S.music : { _: S.music };   // jedna lista: klucz '_', gra zawsze
+    const mk = (src, out) => { const a = new Audio(src); a.preload = 'auto'; const g = actx.createGain(); g.gain.value = 0; g.connect(out);
       try { actx.createMediaElementSource(a).connect(g); } catch (e) { console.warn('Muzyka bez WebAudio', e); } return { a, g }; };
-    WS.m = { list, k: 0, p: [mk(list[0]), mk(list[1 % list.length])], i: 0, xf: false };
-    const first = WS.m.p[0]; first.g.gain.setTargetAtTime(1, t, 1.5); first.a.play().catch(() => {});
+    WS.mm = {};
+    for (const key in grupy) {
+      const list = (Array.isArray(grupy[key]) ? grupy[key] : [grupy[key]]).map(url);
+      const gk = actx.createGain(); gk.gain.value = key === '_' ? 1 : 0; gk.connect(WS.mus);
+      const M = WS.mm[key] = { key, list, k: 0, g: gk, p: [mk(list[0], gk), mk(list[1 % list.length], gk)], i: 0, xf: false, on: true, zero: null };
+      const first = M.p[0]; first.g.gain.setTargetAtTime(1, t, 1.5); first.a.play().catch(() => {});
+    }
+    WS.m = WS.mm[Object.keys(WS.mm)[0]];
   }
   if (S.shots) for (const k in S.shots) for (const f of S.shots[k]) getBuffer(url(f)).catch(() => {});
   return true;
@@ -1409,18 +1428,18 @@ function startWorldSound(W) {
 function stopWorldSound() {
   if (!WS.W) return;
   WS.tok = null;
-  const out = WS.out, m = WS.m;
+  const out = WS.out, mm = WS.mm || {};
   try { out.gain.setTargetAtTime(0, actx.currentTime, 0.25); } catch (e) {}
-  setTimeout(() => { try { out.disconnect(); } catch (e) {} if (m) for (const p of m.p) { try { p.a.pause(); p.a.removeAttribute('src'); p.a.load(); } catch (e) {} } }, 1500);
-  WS.W = null; WS.S = null; WS.m = null; WS.roll = null; WS.beds = {}; WS.windK = 1;
+  setTimeout(() => { try { out.disconnect(); } catch (e) {} for (const k in mm) for (const p of mm[k].p) { try { p.a.pause(); p.a.removeAttribute('src'); p.a.load(); } catch (e) {} } }, 1500);
+  WS.W = null; WS.S = null; WS.m = null; WS.mm = null; WS.roll = null; WS.beds = {}; WS.windK = 1;
 }
 function wsEqualPower(g, from, to, t, sec) {                                              // przenikanie o stalej mocy
   const n = 64, c = new Float32Array(n);
   for (let k = 0; k < n; k++) { const x = k / (n - 1); c[k] = from > to ? Math.cos(x * Math.PI / 2) * from : Math.sin(x * Math.PI / 2) * to; }
   g.gain.cancelScheduledValues(t); g.gain.setValueCurveAtTime(c, t, sec);
 }
-function wsMusicTick() {
-  const M = WS.m; if (!M || M.xf) return;
+function wsMusicTick(M) {
+  if (!M || M.xf) return;
   const cur = M.p[M.i], a = cur.a;
   if (!a.duration || !isFinite(a.duration) || a.duration < WS_XF * 3) return;
   if (a.currentTime < a.duration - WS_XF) return;
@@ -1431,13 +1450,13 @@ function wsMusicTick() {
   wsEqualPower(nx.g, 0, 1, t, WS_XF); wsEqualPower(cur.g, 1, 0, t, WS_XF);
   setTimeout(() => {
     try { cur.a.pause(); } catch (e) {}
-    if (WS.m !== M) return;
+    if (!WS.mm || WS.mm[M.key] !== M) return;
     const after = M.list[(M.k + 1) % M.list.length];                                     // wolny element czeka juz na kolejny utwor
     if (M.list.length > 1) { try { cur.a.src = after; cur.a.load(); } catch (e) {} }
     M.xf = false;
   }, WS_XF * 1000 + 300);
 }
-function wsShot(k, vol, spread) {
+function wsShot(k, vol, spread, pan) {
   const S = WS.S, list = S.shots && S.shots[k]; if (!list || !list.length) return;
   let j = Math.floor(Math.random() * list.length); if (list.length > 1 && j === WS.last[k]) j = (j + 1) % list.length; WS.last[k] = j;
   const W = WS.W;
@@ -1446,7 +1465,7 @@ function wsShot(k, vol, spread) {
     const s = actx.createBufferSource(); s.buffer = buf; s.playbackRate.value = 0.94 + Math.random() * 0.12;
     const g = actx.createGain(); g.gain.value = vol;
     let node = s.connect(g);
-    if (actx.createStereoPanner) { const p = actx.createStereoPanner(); p.pan.value = (Math.random() * 2 - 1) * (spread || 0); node = node.connect(p); }
+    if (actx.createStereoPanner) { const p = actx.createStereoPanner(); p.pan.value = clamp((pan || 0) + (Math.random() * 2 - 1) * (spread || 0), -1, 1); node = node.connect(p); }
     node.connect(WS.duck);
     if (WS.cave > 0.02) { const sg = actx.createGain(); sg.gain.value = 0.9 * WS.cave; node.connect(sg).connect(WS.rev); }
     s.start();
@@ -1468,8 +1487,14 @@ function worldSoundTick(z, speed, dt, time) {
   }
   WS.wet.gain.setTargetAtTime(0.75 * cave, t, 0.3);
   if (WS.mus) WS.mus.gain.setTargetAtTime(settings.music ? (S.musicVol == null ? 0.3 : S.musicVol) : 0, t, 0.4);
-  wsMusicTick();
-  if (mx.shots && dt > 0) for (const k in mx.shots) { const q = mx.shots[k]; if (q && q[0] > 0 && Math.random() < q[0] * dt) wsShot(k, q[1] == null ? 0.5 : q[1], q[2]); }
+  if (WS.mm) for (const key in WS.mm) {                                                  // 06.12: kilka list muzyki (np. dzien i noc) przenika sie wedlug mix(st).music
+    const M = WS.mm[key], w = key === '_' ? 1 : clamp((mx.music && mx.music[key]) || 0, 0, 1.5);
+    if (key !== '_') M.g.gain.setTargetAtTime(w, t, 1.2);
+    if (w > 0.003) { M.zero = null; if (!M.on) { M.on = true; M.p[M.i].a.play().catch(() => {}); } }
+    else if (M.on) { if (M.zero == null) M.zero = t; else if (t - M.zero > 4) { M.on = false; for (const p of M.p) { try { p.a.pause(); } catch (e) {} } } }   // zegar audio, nie klatki
+    if (M.on) wsMusicTick(M);
+  }
+  if (mx.shots && dt > 0) for (const k in mx.shots) { const q = mx.shots[k]; if (q && q[0] > 0 && Math.random() < q[0] * dt) wsShot(k, q[1] == null ? 0.5 : q[1], q[2], q[3]); }
 }
 function duckForVoice(sec) {                                                             // glos ma pierwszenstwo: muzyka i tla cichna na czas nagrania
   if (!WS.duck || !actx) return;
@@ -1486,14 +1511,15 @@ function findVoice() {
   } catch (e) { plVoice = null; }
   updateSoundInfo();
 }
-function say(kind, text) {
+function say(kind, text, after) {                                                       // 06.12: after = co zrobic, gdy nagranie sie skonczy
   if (!settings.sound || !settings.voice) return;
   const url = sndUrl(kind, text);
-  if (url && playUrl(url, 1, duckForVoice)) return;
+  if (url && playUrl(url, 1, (sec) => { duckForVoice(sec); if (after) setTimeout(after, Math.round((sec || 0.8) * 1000) + 250); })) return;
   if (!plVoice) return;
   try {
     const u = new SpeechSynthesisUtterance(String(text).toLocaleLowerCase('pl-PL'));
     u.lang = 'pl-PL'; u.voice = plVoice; u.rate = 0.85; u.pitch = 1.1;
+    if (after) u.onend = () => setTimeout(after, 250);
     speechSynthesis.speak(u);
   } catch (e) {}
 }
@@ -1832,13 +1858,25 @@ async function requestWake() { try { if ('wakeLock' in navigator) wakeLock = awa
 function releaseWake() { try { if (wakeLock) wakeLock.release(); } catch (e) {} wakeLock = null; }
 function updateTotals() { $('#tTotal').textContent = fmtDist(totals.km * 1000); $('#tBest').textContent = fmtDist(totals.best); $('#tWords').textContent = totals.words; }
 
-function showCelebrate(big, small) {
+function showCelebrate(big, small, pic) {
   const el = $('#celebrate');
   el.textContent = '';
-  el.append(document.createTextNode(big));
-  if (small) { const sm = document.createElement('small'); sm.textContent = small; el.append(sm); }
+  /* 06.12: obrazek do slowa (ImageBitmap albo <img> z assets planszy) nad slowem; napis trzyma sie wtedy dluzej */
+  let long = false;
+  if (pic && pic.width && pic.height) {
+    try {
+      const h = Math.min(420, pic.height), w = Math.round(pic.width * h / pic.height), cv = document.createElement('canvas');
+      cv.width = w; cv.height = h; cv.className = 'pic'; cv.getContext('2d').drawImage(pic, 0, 0, w, h);
+      el.append(cv); long = true;
+    } catch (e) {}
+  }
+  const tx = long ? document.createElement('span') : el;                 // z obrazkiem: obrazek z lewej, napis z prawej (nie zaslania slowa u gory)
+  if (long) { tx.className = 'tx'; el.append(tx); }
+  tx.append(document.createTextNode(big));
+  if (small) { const sm = document.createElement('small'); sm.textContent = small; tx.append(sm); }
+  el.classList.toggle('long', long);
   el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
-  clearTimeout(showCelebrate.tm); showCelebrate.tm = setTimeout(() => el.classList.remove('show'), 3500);
+  clearTimeout(showCelebrate.tm); showCelebrate.tm = setTimeout(() => el.classList.remove('show'), long ? 5600 : 3500);
 }
 function bravo() { const name = (settings.name || '').trim(); return name ? 'Brawo, ' + name + '!' : 'Brawo!'; }
 function sparkleAtRider() {
@@ -1859,12 +1897,14 @@ function onCollect(k) {
   say(settings.collect === 'sylaby' ? 'sylaby' : 'litery', e.s);
   emit('collect', { token: e.s, word: w.label, index: e.ti });
   if (e.last) {
-    ride.words++; ride.holdUntil = ride.t + 3; ride.holdWi = e.wi;
+    const WW = wordsWorld(), x = wordExtra(WW, w.label), pic = x && x.img ? R.img(WW, x.img) : null;   // 06.12: obrazek i podpis do slowa
+    ride.words++; ride.holdUntil = ride.t + (pic ? 5 : 3); ride.holdWi = e.wi;
     const box = $('#hStarsBox'); box.classList.remove('bump'); void box.offsetWidth; box.classList.add('bump');
     fanfare('slowo'); confetti();
-    showCelebrate(w.label, bravo());
-    setTimeout(() => { if (state === 'ride') say('slowa', w.label); }, 900);
-    emit('word', { word: w.label });
+    showCelebrate(w.label, bravo(), pic);
+    const podpis = x && x.podpis ? () => { if (state === 'ride') say('podpisy', x.podpis); } : null;   // np. "Pies Tajga!" po "Tajga"
+    setTimeout(() => { if (state === 'ride') say('slowa', w.label, podpis); }, 900);
+    emit('word', { word: w.label, podpis: x ? x.podpis || null : null });
   }
 }
 function onMilestone(m) {
@@ -2008,7 +2048,22 @@ function markWorld() {
   document.querySelectorAll('.world').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.world === settings.world)));
   $('#videoOpts').classList.toggle('show', settings.world === 'wideo');
 }
-function selectWorld(id) { settings.world = id; saveSettings(); markWorld(); $('#startWarn').hidden = true; lazyStart = null; if (WEB && WEB.lazy) ensureWorld(R.worlds[id]); }
+function selectWorld(id) { settings.world = id; saveSettings(); markWorld(); $('#startWarn').hidden = true; lazyStart = null; if (WEB && WEB.lazy) ensureWorld(R.worlds[id]); rebuildWords(); showWordsUi(); }
+/* 06.12: pole ze slowami pokazuje slowa, ktore beda zbierane: planszy (gdy je ma i zaznaczono "Slowa z planszy") albo wlasne */
+function wordsNote() {
+  const n = $('#wordsSrcNote'); if (!n) return;
+  const W = selectedWorld(), has = !!(W && W.slowa);
+  n.hidden = !has;
+  if (has) n.textContent = wordsWorld() ? 'Słowa planszy „' + W.name + '”. Żeby wpisać własne, odznacz albo zacznij pisać w polu.' : 'Własne słowa. Zaznacz „Słowa z planszy”, żeby wrócić do słów tej planszy.';
+}
+function showWordsUi() {
+  const ta = $('#sWords'); if (!ta) return;
+  const W = selectedWorld(), has = !!(W && W.slowa), row = $('#sWordsWorldRow'), cb = $('#sWordsWorld');
+  if (row) row.hidden = !has;
+  if (cb) cb.checked = settings.wordsSrc !== 'wlasne';
+  if (document.activeElement !== ta) ta.value = wordsText();
+  wordsNote();
+}
 function markCollect() {
   document.querySelectorAll('#segCollect button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.collect === settings.collect)));
   $('#wordsBox').classList.toggle('off', settings.collect === 'gwiazdki');
@@ -2040,8 +2095,14 @@ function bindUi() {
   $('#sMusic').addEventListener('change', () => { settings.music = $('#sMusic').checked; saveSettings(); });
   $('#sVoice').checked = !!settings.voice;
   $('#sVoice').addEventListener('change', () => { settings.voice = $('#sVoice').checked; saveSettings(); });
-  $('#sWords').value = settings.words;
-  $('#sWords').addEventListener('input', () => { settings.words = $('#sWords').value.slice(0, 600); saveSettings(); rebuildWords(); clearTimeout(bindUi.tm); bindUi.tm = setTimeout(refreshThumbs, 400); });
+  showWordsUi();
+  $('#sWords').addEventListener('input', () => {
+    if (wordsWorld()) { settings.wordsSrc = 'wlasne'; const cb = $('#sWordsWorld'); if (cb) cb.checked = false; }   // pisanie w polu = wlasne slowa
+    settings.words = $('#sWords').value.slice(0, 600); saveSettings(); rebuildWords(); wordsNote();
+    clearTimeout(bindUi.tm); bindUi.tm = setTimeout(refreshThumbs, 400);
+  });
+  const cbW = $('#sWordsWorld');
+  if (cbW) cbW.addEventListener('change', () => { settings.wordsSrc = cbW.checked ? 'plansza' : 'wlasne'; saveSettings(); rebuildWords(); showWordsUi(); refreshThumbs(); });
   document.querySelectorAll('#segCollect button').forEach((b) => b.addEventListener('click', () => { settings.collect = b.dataset.collect; saveSettings(); rebuildWords(); markCollect(); refreshThumbs(); }));
   $('#btnConnect').addEventListener('click', btConnect);
   $('#btnStart').addEventListener('click', startRide);
@@ -2092,9 +2153,10 @@ R.sound = () => WS.W ? {                                                        
   world: WS.W.id, cave: +(WS.cave || 0).toFixed(2), wind: +WS.windK.toFixed(2), ctx: actx && actx.state,
   beds: Object.fromEntries(Object.entries(WS.beds).map(([k, g]) => [k, +g.gain.value.toFixed(3)])),
   roll: WS.roll ? +WS.roll.g.gain.value.toFixed(3) : null,
-  music: WS.m ? { track: WS.m.list[WS.m.k].split('/').pop(), t: +WS.m.p[WS.m.i].a.currentTime.toFixed(1), dur: WS.m.p[WS.m.i].a.duration, err: WS.m.p[WS.m.i].a.error && WS.m.p[WS.m.i].a.error.code } : null
+  music: WS.mm ? Object.fromEntries(Object.entries(WS.mm).map(([k, M]) => [k, { track: M.list[M.k].split('/').pop(), t: +M.p[M.i].a.currentTime.toFixed(1), dur: M.p[M.i].a.duration, vol: +M.g.gain.value.toFixed(3), on: M.on, err: M.p[M.i].a.error && M.p[M.i].a.error.code }])) : null
 } : null;
-R.musicSeek = (sec) => { const M = WS.m; if (!M) return; const a = M.p[M.i].a; a.currentTime = sec < 0 ? Math.max(0, a.duration + sec) : sec; };   // test petli muzyki: Rowerek.musicSeek(-12)
+function wsGlosna() { let b = null; for (const k in (WS.mm || {})) { const M = WS.mm[k]; if (M.on && (!b || M.g.gain.value > b.g.gain.value)) b = M; } return b; }
+R.musicSeek = (sec, key) => { const M = key ? WS.mm && WS.mm[key] : wsGlosna(); if (!M) return; const a = M.p[M.i].a; a.currentTime = sec < 0 ? Math.max(0, a.duration + sec) : sec; };   // test petli muzyki: Rowerek.musicSeek(-12), Rowerek.musicSeek(-12, 'noc')
 R.state = () => ({ state, kmh: worldV * 3.6, cad: BT.cadence, src: BT.src, dist: ride.dist, stars: ride.stars, words: ride.words, letters: ride.letters, world: settings.world, bt: BT.status, worlds: R.order.slice(), sounds: Object.keys(Snd.files).length });
 R.sim = (kmh) => { simFixed = clamp(+kmh || 0, 0, 60); };
 R.jump = (m) => { riderZ = Math.max(0, +m || 0); };   // podglad dowolnego miejsca trasy przy budowaniu planszy
