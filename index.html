@@ -66,6 +66,10 @@ body.riding .hud{display:block}
 .celebrate{position:fixed;left:50%;top:27.5%;z-index:5;transform:translate(-50%,-50%);opacity:0;pointer-events:none;background:rgba(255,197,49,.5);color:var(--ink);font-family:var(--font-display);font-weight:800;font-size:9vh;line-height:1;padding:2.4vh 5vh 2.8vh;border-radius:4vh;box-shadow:0 1.2vh 0 rgba(217,154,0,.4);text-shadow:0 0 1.2vh rgba(255,236,170,.9);text-align:center;white-space:nowrap;letter-spacing:.03em}
 .celebrate small{display:block;font-size:4vh;margin-top:1vh;letter-spacing:0}
 .celebrate.show{animation:pop 3.4s ease forwards}
+.celebrate.long{display:flex;align-items:center;gap:3vh;text-align:left;padding:2vh 5vh 2vh 3vh}
+.celebrate.long.show{animation-duration:5.4s}
+.celebrate canvas.pic{display:block;height:20vh;width:auto;max-width:34vw;object-fit:contain;flex:none}
+.celebrate .tx{display:block}
 @keyframes pop{0%{opacity:0;transform:translate(-50%,-50%) scale(.6)}12%{opacity:1;transform:translate(-50%,-50%) scale(1.07)}20%{transform:translate(-50%,-50%) scale(1)}85%{opacity:1}100%{opacity:0;transform:translate(-50%,-62%) scale(1)}}
 
 /* ---------- Menu (parent controls) ---------- */
@@ -179,7 +183,9 @@ kbd{font-family:var(--font-body);font-weight:800;font-size:12.5px;background:#ff
       <button type="button" data-collect="gwiazdki" aria-pressed="false">Gwiazdki</button>
     </div>
     <div id="wordsBox" class="block">
-      <label class="f" for="sWords">Słowa do ułożenia, jedno w linii<textarea id="sWords" rows="3" spellcheck="false" autocomplete="off"></textarea></label>
+      <label class="chk" for="sWordsWorld" id="sWordsWorldRow" hidden><input type="checkbox" id="sWordsWorld"> Słowa z planszy</label>
+      <label class="f" for="sWords">Słowa do ułożenia, jedno w linii<textarea id="sWords" rows="4" spellcheck="false" autocomplete="off"></textarea></label>
+      <p class="note" id="wordsSrcNote" hidden></p>
     </div>
     <p class="note" id="wordsHint"></p>
   </section>
@@ -214,7 +220,7 @@ kbd{font-family:var(--font-body);font-weight:800;font-size:12.5px;background:#ff
 </main>
 
 <script>window.ROWEREK_WEB = {"lazy": true, "auto": true, "thumbs": {"wyspa-kajo-2d5": "miniatury/wyspa-kajo-2d5.jpg?v=34b4f1ca"}, "worlds": ["wyspa-kajo-2d5"]};</script>
-<script src="js/silnik.js?v=5a756760"></script>
+<script src="js/silnik.js?v=6e6029ff"></script>
 <script>Rowerek.start();</script>
 </body>
 </html>
