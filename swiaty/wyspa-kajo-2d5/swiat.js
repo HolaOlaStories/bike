@@ -757,6 +757,17 @@
       sound: dzwiek(noc),                                                         // 24.11: muzyka, tla stref, rowerek, mewy, foki, pingwiny, krople
       height, curve, place, dynamic, sprites,
       flats: true, avoid: true,
+      /* 06.12.2026: slowa planszy do nauki liter i sylab (kolejnosc: znane imiona, potem nowe) i obrazki do nich.
+         Nagrania: dzwieki/litery, sylaby, slowa, podpisy (glos Oli, ElevenLabs 4-6.12). Psy Tajga i Dolar: obrazki zamowione u Codexa. */
+      slowa: 'MA-MA O-LA\nTA-TA KU-BA\nKA-JE-TAN\nA-DA\nMA-JA\nTAJ-GA\nDO-LAR\nKA-JO\nHU-GO\nFO-KA\nRY-BA\nWO-DA\nRO-WER',
+      obrazki: {
+        KAJO: { img: 'kajo_macha', podpis: 'PINGWIN KAJO' },
+        HUGO: { img: 'hugo', podpis: 'WIELORYB HUGO' },
+        FOKA: { img: 'foka_2' },
+        RYBA: { img: 'rybka' },
+        TAJGA: { podpis: 'PIES TAJGA' },
+        DOLAR: { podpis: 'PIES DOLAR' }
+      },
       /* Kajtek: blondyn w kasku. Kajo na rowerku zostaje w pliku: rider: { draw: kajoNaRowerku, top: 1.05 } */
       rider: { draw: kajtekNaRowerku, top: 1.2, hair: '#f2cd66', hair2: '#d6a840', helmet: '#e8475f', vents: '#ffd93d', shirt: '#3677df', stripe: '#ffffff', pants: '#2b3a5c', gloves: '#2b3a5c', frame: '#e8475f', outline: true },
       zones: Z, loop: LOOP
