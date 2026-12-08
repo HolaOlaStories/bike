@@ -263,7 +263,7 @@ function parseWords() {
       if (lab) labels.push(lab);
     });
     if (tokens.length && tokens.length <= 16) out.push({ label: labels.join(' '), tokens });
-    if (out.length >= 16) break;                                    // 06.12: 12 -> 16 slow (Lodowa wyspa ma 13)
+    if (out.length >= 30) break;                                    // 06.12: 12 -> 16 slow (Lodowa wyspa ma 13); 08.12: 16 -> 30 (dzungla ma 27)
   }
   return out;
 }
