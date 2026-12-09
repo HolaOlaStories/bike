@@ -1805,6 +1805,13 @@ R.registerDriver('video', {
 R.registerWorld({ id: 'wideo', name: 'Twój film', blurb: 'Nagranie trasy z kamerki lub telefonu', type: 'video', user: true });
 
 /* ================= ride ================= */
+/* 09.12 (prosba Jakuba): w czasie jazdy kursor myszy znika po 2,5 s bez ruchu i wraca przy ruchu albo kliknieciu.
+   Klasa nocursor na body; styl w index.html (bez niego nic sie nie zmienia). */
+let curT = 0;
+function cursorWake() {
+  document.body.classList.remove('nocursor'); clearTimeout(curT);
+  if (state === 'ride') curT = setTimeout(() => { if (state === 'ride') document.body.classList.add('nocursor'); }, 2500);
+}
 function startRide() {
   const W = selectedWorld(); if (!W) return;
   const drv = R.drivers[W.type];
@@ -1821,7 +1828,7 @@ function startRide() {
   AQ.t = 0; AQ.ema = 0; AQ.slow = AQ.fast = 0;
   rebuildWords();
   audioInit(); if (actx && actx.state === 'suspended') actx.resume().catch(() => {});
-  state = 'ride'; document.body.classList.add('riding');
+  state = 'ride'; document.body.classList.add('riding'); cursorWake();
   riderZ = 0; simV = 0; simFixed = 0; idleT = 0; worldV = 0; bgX = 0;
   ride.dist = 0; ride.t = 0; ride.got = 0; ride.stars = 0; ride.words = 0; ride.letters = 0; ride.holdUntil = 0; ride.world = W;
   ride.nextMile = Math.max(50, settings.milestone | 0);
@@ -1837,7 +1844,7 @@ function startRide() {
 function endRide() {
   if (state !== 'ride') return;
   const W = ride.world, drv = W && R.drivers[W.type];
-  state = 'menu'; document.body.classList.remove('riding');
+  state = 'menu'; document.body.classList.remove('riding'); cursorWake();
   if (drv && drv.leave) drv.leave(W);
   mainCv.style.display = 'block';
   setWind(0); stopAmbient(); stopWorldSound();
@@ -2125,6 +2132,7 @@ function bindUi() {
   for (const el of [mainCv, vid]) { el.addEventListener('pointerdown', press); el.addEventListener('pointerup', release); el.addEventListener('pointercancel', release); }
   window.addEventListener('blur', release);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state === 'ride') requestWake(); });
+  for (const ev of ['pointermove', 'pointerdown', 'wheel']) window.addEventListener(ev, cursorWake, { passive: true });
 }
 
 /* extra worlds: files listed in swiaty/swiaty.json that index.html did not load itself */
