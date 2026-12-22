@@ -20,15 +20,38 @@ const store = {
   set(k, v) { try { localStorage.setItem('rowerek.' + k, JSON.stringify(v)); } catch (e) {} }
 };
 const DEFAULTS = {
-  name: 'Kajtek', circ: 1270, ratio: 1.75, maxKmh: 35, boost: 50, sound: true, music: true, voice: true, recKmh: 12, world: 'las', milestone: 250,
-  collect: 'litery', words: 'KA-JE-TAN\nTA-TA KU-BA\nMA-MA O-LA', letterGap: 20,
-  wordsSrc: 'plansza'   // 06.12.2026: 'plansza' = slowa planszy (pole slowa w swiat.js), gdy plansza je ma; 'wlasne' = zawsze te z pola tekstowego
+  name: '', circ: 1270, ratio: 1.75, maxKmh: 35, boost: 50, sound: true, music: true, voice: true, recKmh: 12, world: 'las', milestone: 250,
+  collect: 'litery', words: 'TA-TA KU-BA\nMA-MA O-LA', letterGap: 20,
+  wordsSrc: 'plansza',  // 06.12.2026: 'plansza' = slowa planszy (pole slowa w swiat.js), gdy plansza je ma; 'wlasne' = zawsze te z pola tekstowego
+  pakiet: {},           // 10.12.2026: wybrany pakiet nauki osobno dla kazdej planszy, { 'dzungla-2d5': 'rozszerzony' }
+  poziom: 3             // 11.12.2026: poziom liczenia (pakiety Liczenie i Liczby): 3 = do trzech, 5 = do pieciu, 10 = do dziesieciu
 };
 const settings = Object.assign({}, DEFAULTS, store.get('settings', {}));
+if (!settings.pakiet || typeof settings.pakiet !== 'object') settings.pakiet = {};
 if (settings.circ === 1200) settings.circ = 1270;   // stary domyslny obwod; KUbikes 16 (Kenda 16 x 1,75, os 20,5 cm nad podloga) ma ok. 1270 mm, zebatki 28/16
 const totals = Object.assign({ km: 0, best: 0, rides: 0, words: 0 }, store.get('totals', {}));
 const saveSettings = () => store.set('settings', settings);
 R.settings = settings;
+/* 22.12.2026 (Jakub): KA-JE-TAN nie jest juz slowem w grze. Zapisane wlasne slowa traca te linie; pozostale zostaja bez zmian. */
+if (typeof settings.words === 'string' && settings.words.split('\n').some((l) => l.trim().toUpperCase() === 'KA-JE-TAN'))
+  settings.words = settings.words.split('\n').filter((l) => l.trim().toUpperCase() !== 'KA-JE-TAN').join('\n');
+/* 22.12.2026 (Jakub): imie dziecka, ktore jedzie. Rodzic wpisuje je na starcie z podzialem na sylaby (ZO-SIA). Na ekranie
+   "Pedałuj, Zosia!" i "Brawo, Zosia!", a ZO-SIA jest pierwszym slowem do ulozenia. Puste pole: "Pedałuj!" i pierwsze slowo KA-JO.
+   Imie zostaje tylko na tym urzadzeniu (localStorage rowerek.dziecko), przycisk "Następne dziecko" je czysci.
+   Stare pole settings.name ("Imię rowerzysty" w Ustawieniach) nie jest juz uzywane. */
+let child = String(store.get('dziecko', '') || '').slice(0, 24);
+function childSyl() {                               // 'zo - sia ' -> 'ZO-SIA'; dwa imiona: 'AN-NA MA-RI-A'
+  return child.toLocaleUpperCase('pl-PL').replace(/[^\p{L}\s-]/gu, '').replace(/\s*-\s*/g, '-').replace(/-{2,}/g, '-')
+    .replace(/\s+/g, ' ').replace(/(^|\s)-+|-+(?=\s|$)/g, '$1').trim();
+}
+function childName() {                              // 'ZO-SIA' -> 'Zosia'
+  return childSyl().split(' ').filter(Boolean).map((p) => { const w = p.replace(/-/g, '').toLocaleLowerCase('pl-PL'); return w.charAt(0).toLocaleUpperCase('pl-PL') + w.slice(1); }).join(' ');
+}
+function setChild(v) {
+  child = String(v || '').slice(0, 24);
+  try { if (child.trim()) localStorage.setItem('rowerek.dziecko', JSON.stringify(child)); else localStorage.removeItem('rowerek.dziecko'); } catch (e) {}
+}
+R.child = () => ({ wpis: child, sylaby: childSyl(), imie: childName() });
 /* wersja na stronie (holaolastories.com): narzedzia/zbuduj_strone.py wstawia window.ROWEREK_WEB przed silnikiem.
    lazy: grafiki planszy wczytuja sie dopiero po jej wybraniu; thumbs: gotowe miniatury kart; auto: rozdzielczosc pod moc komputera;
    worlds: lista id plansz pokazywanych na stronie (inne swiaty sie nie rejestruja).
@@ -209,7 +232,7 @@ R.registerWorld = (w) => {
   R.worlds[w.id] = w;
   if (w.type === 'road') prepRoad(w);
   if (w._lazy && booted && selectedWorld() === w) ensureWorld(w);           // takze pierwsza plansza, gdy zapisanej nie ma
-  if (booted) { clearTimeout(cardsTimer); cardsTimer = setTimeout(buildWorldCards, 30); if (w.slowa && selectedWorld() === w) setTimeout(() => { rebuildWords(); showWordsUi(); }, 40); }
+  if (booted) { clearTimeout(cardsTimer); cardsTimer = setTimeout(buildWorldCards, 30); if (worldPacks(w).length && selectedWorld() === w) setTimeout(() => { rebuildWords(); showWordsUi(); }, 40); }
 };
 R.registerDriver = (type, d) => { R.drivers[type] = d; };
 
@@ -241,13 +264,45 @@ let words = [], cycle = [];
 /* 06.12.2026: plansza moze miec wlasne slowa (pole slowa: 'MA-MA O-LA\nKA-JO...', ten sam zapis co w polu tekstowym)
    i obrazki do slow (pole obrazki: { KAJO: { img: 'kajo_macha', podpis: 'PINGWIN_KAJO' } }; img = klucz z assets,
    podpis = nagranie dzwieki/podpisy/<podpis>). Bez tych pol wszystko dziala jak dotad. */
-function wordsWorld() { const W = selectedWorld(); return W && W.slowa && settings.wordsSrc !== 'wlasne' ? W : null; }
-function wordsText() { const W = wordsWorld(); return W ? W.slowa : settings.words; }
-function wordExtra(W, label) { const o = W && W.obrazki; return o ? o[normKey(label)] || null : null; }
+/* 10.12.2026: pakiety nauki (pole pakiety w swiat.js, kolejnosc = kolejnosc przyciskow):
+     pakiety: { podstawowy: { rodzaj: 'slowa', jezyk: 'pl', nazwa: 'Słowa', slowa: 'KA-JO\nHU-GO', obrazki: {...} },
+                rozszerzony: { rodzaj: 'slowa', jezyk: 'pl', nazwa: 'Więcej słów', slowa: 'BAM-BUS\nPAL-MA' } }
+   Rodzic wybiera pakiet w menu (rzad przyciskow nad Litery/Sylaby/Gwiazdki); wybor jest zapamietany osobno dla kazdej planszy.
+   obrazki pakietu sa opcjonalne: slowo bez obrazka w pakiecie bierze obrazek z pola obrazki planszy.
+   Plansza bez pola pakiety, a z polem slowa, ma jeden pakiet "Słowa" z tych pol (wyspa, starsze plansze): dziala jak dotad.
+   Rodzaje inne niz 'slowa' (liczenie, potem jezyki) silnik pomija, dopoki ich nie obsluguje.
+   11.12.2026: rodzaje 'liczenie' i 'liczby' (opis nizej, przy NUMW). */
+const PACK_KINDS = { slowa: true, liczenie: true, liczby: true };
+function worldPacks(W) {
+  const out = [];
+  if (!W) return out;
+  if (W.pakiety && typeof W.pakiety === 'object') {
+    for (const k of Object.keys(W.pakiety)) {
+      const p = W.pakiety[k]; if (!p) continue;
+      const kind = p.rodzaj || 'slowa';
+      if (!PACK_KINDS[kind] || (kind === 'slowa' && !p.slowa) || (kind === 'liczenie' && !((p.grupy || []).length || (p.koszyk || []).length || (p.przelot || []).length))) continue;
+      out.push(Object.assign({}, p, { key: k, rodzaj: kind, nazwa: p.nazwa || k }));
+    }
+  } else if (W.slowa) out.push({ key: 'podstawowy', rodzaj: 'slowa', nazwa: 'Słowa', slowa: W.slowa, obrazki: W.obrazki });
+  return out;
+}
+function activePack(W) {
+  const l = worldPacks(W); if (!l.length) return null;
+  const want = W && settings.pakiet[W.id];
+  return l.find((p) => p.key === want) || l[0];
+}
+function wordsWorld() { const W = selectedWorld(), p = activePack(W); return p && p.rodzaj === 'slowa' && settings.wordsSrc !== 'wlasne' ? W : null; }
+function wordsText() { const W = wordsWorld(); return W ? activePack(W).slowa : settings.words; }
+function wordExtra(W, label) {
+  if (!W) return null;
+  const p = activePack(W), k = normKey(label);
+  return (p && p.obrazki && p.obrazki[k]) || (W.obrazki && W.obrazki[k]) || null;
+}
 function parseWords() {
-  const mode = settings.collect, out = [];
+  if (CP) return CP.rodzaj === 'liczby' ? numberWords() : [];                  // 11.12: pakiety liczenia nie maja liter
+  const mode = settings.collect, out = [], seen = new Set();
   if (mode === 'gwiazdki') return out;
-  for (const raw of String(wordsText() || '').split(/\n+/)) {
+  for (const raw of [childSyl() || 'KA-JO'].concat(String(wordsText() || '').split(/\n+/))) {   // 22.12: pierwsze slowo = imie dziecka albo KA-JO
     const line = raw.trim().toLocaleUpperCase('pl-PL');
     if (!line) continue;
     const tokens = [], labels = [];
@@ -262,18 +317,21 @@ function parseWords() {
       }
       if (lab) labels.push(lab);
     });
-    if (tokens.length && tokens.length <= 16) out.push({ label: labels.join(' '), tokens });
+    const label = labels.join(' ');
+    if (tokens.length && tokens.length <= 16 && !seen.has(label)) { seen.add(label); out.push({ label, tokens }); }   // 22.12: imie albo KA-JO tylko raz
     if (out.length >= 30) break;                                    // 06.12: 12 -> 16 slow (Lodowa wyspa ma 13); 08.12: 16 -> 30 (dzungla ma 27)
   }
   return out;
 }
 function rebuildWords() {
+  CP = countPack();
   words = parseWords(); cycle = [];
   words.forEach((w, wi) => w.tokens.forEach((t, ti) => cycle.push({ wi, ti, s: t.s, last: ti === w.tokens.length - 1 })));
 }
 function collectGap() { return cycle.length ? clamp(Math.round(+settings.letterGap || 20), 8, 200) : STAR_EVERY; }
 const STAR = { star: true };
 function collectibleAt(i) {
+  if (CP && CP.rodzaj === 'liczenie') return null;                               // 11.12: przy liczeniu bez liter i gwiazdek co 15 m
   const gap = collectGap();
   if (i <= 0 || i % gap) return null;
   if (!cycle.length) return STAR;
@@ -305,6 +363,390 @@ function drawTokenAt(c, p, tok, time) {
   c.fillText(tok.s, cx, cy + hgt * 0.05);
 }
 function drawCollectible(c, p, tok, time) { if (tok.star) drawStarAt(c, p, time); else drawTokenAt(c, p, tok, time); }
+
+/* ================= counting packs (11.12.2026): Liczenie and Liczby =================
+   Dwa nowe rodzaje pakietow (pole pakiety w swiat.js), oba dzialaja tylko na planszach typu road:
+     liczby:   { rodzaj: 'liczby', nazwa: 'Liczby' }
+               Cyfry 1, 2, 3 ... wisza nad sciezka jak litery i ukladaja sie u gory ekranu. Przy kazdej Ola czyta liczbe
+               (dzwieki/liczby/JEDEN ...), po ostatniej "Brawo!" (dzwieki/liczenie/BRAWO). Poziom 1-3 i 1-5: zawsze od jedynki;
+               1-10: na zmiane od 1 i od innej liczby (liczenie dalej, Laski i Siegler 2014).
+     liczenie: { rodzaj: 'liczenie', nazwa: 'Liczenie', strona: -1, bez: [[od, do]], grupy: [...], koszyk: [...], przelot: [...] }
+               Co ok. 200 m jedno zdarzenie, na zmiane:
+               Policz z Ola (grupy): przy sciezce stoi N zwierzat; mijane zwierze podskakuje, dostaje numer nad glowa i Ola mowi
+                 liczbe; na koncu cala fraza "Trzy slonie!" (dzwieki/liczenie/TRZY_SŁONIE).
+               Koszyk (koszyk): N rzeczy wisi nad sciezka; kazda zebrana wypelnia ramke na 10 miejsc u gory ekranu
+                 i Ola mowi stan: "Jeden banan", "Dwa banany" ...; na koncu "Brawo!".
+               Ile ich jest? (przelot): grupa 1-4 ptakow przelatuje po niebie; Ola pyta "Ile papug?", czeka i mowi "Dwie papugi!".
+               Zadne zdarzenie nie liczy obrotow korby: liczba pada, gdy rzecz mija Kajtka albo wpada do koszyka.
+   Wpis rzeczy (grupy, koszyk, przelot):
+     formy: ['SŁOŃ', 'SŁONIE', 'SŁONI']   formy dla 1, dla 2-4 i dla 5 i wiecej; r: 'm' | 'z' | 'n' (jeden/jedna/jedno, dwa/dwie)
+     grupy:   sp: { t: 'slon', k: 'a' } obiekt planszy (sprites), warianty: [{ k: 'a' }, { k: 'b' }] na zmiane,
+              off: odleglosc od srodka sciezki (m), odstep: co ile metrow (m), h: wysokosc zwierzecia (m, numer nad nim), bez: strefy
+     koszyk:  img: klucz obrazka z assets albo rysuj: 'banan' (rysunek w kodzie), h: wysokosc (m)
+     przelot: klatki: [klucze obrazkow skrzydel], szer: szerokosc ptaka jako czesc wysokosci ekranu (domyslnie 0.2)
+     ikona:   obrazek do kratek ramki (bez niego kolorowa kropka)
+   Nagrania (dzwieki/liczenie): <LICZBA>_<FORMA> (JEDNA_PAPUGA, DWIE_PAPUGI, PIĘĆ_PAPUG), ILE_<forma 5+>, POLICZMY_<forma 2-4>,
+   ZBIERAMY_DO_KOSZYKA, BRAWO; liczby do liczenia w dzwieki/liczby. Bez nagrania mowi glos przegladarki, a bez niego wszystko
+   idzie dalej po cichu. Poziom liczenia (1-3, 1-5, 1-10) jest jeden dla dziecka: settings.poziom (3 | 5 | 10). */
+const NUMW = ['', 'JEDEN', 'DWA', 'TRZY', 'CZTERY', 'PIĘĆ', 'SZEŚĆ', 'SIEDEM', 'OSIEM', 'DZIEWIĘĆ', 'DZIESIĘĆ',
+  'JEDENAŚCIE', 'DWANAŚCIE', 'TRZYNAŚCIE', 'CZTERNAŚCIE', 'PIĘTNAŚCIE', 'SZESNAŚCIE', 'SIEDEMNAŚCIE', 'OSIEMNAŚCIE', 'DZIEWIĘTNAŚCIE', 'DWADZIEŚCIA'];
+const POZIOMY = [3, 5, 10];
+let CP = null;                                      // aktywny pakiet liczenia albo liczb (null: slowa, wlasne slowa, gwiazdki)
+function countPack() {
+  const W = selectedWorld(), p = activePack(W);
+  return p && (p.rodzaj === 'liczenie' || p.rodzaj === 'liczby') && settings.wordsSrc !== 'wlasne' ? p : null;
+}
+function poziom() { const v = +settings.poziom; return POZIOMY.indexOf(v) >= 0 ? v : 3; }
+function numWord(n, r) { if (n === 1) return r === 'z' ? 'JEDNA' : r === 'n' ? 'JEDNO' : 'JEDEN'; if (n === 2 && r === 'z') return 'DWIE'; return NUMW[n] || String(n); }
+function nounForm(n, f) { const d = n % 10, h = n % 100; return n === 1 ? f[0] : (d >= 2 && d <= 4 && (h < 12 || h > 14)) ? f[1] : f[2]; }
+function phraseKey(n, it) { return numWord(n, it.r) + ' ' + nounForm(n, it.formy); }
+function niceText(s, end) { s = String(s).toLocaleLowerCase('pl-PL'); return s.charAt(0).toLocaleUpperCase('pl-PL') + s.slice(1) + (end || ''); }
+function countLabel(n, it) { return n + ' ' + nounForm(n, it.formy).toLocaleLowerCase('pl-PL'); }
+/* Liczby: ciagi cyfr jak slowa (parseWords) */
+const LICZBY_CIAGI = { 3: [[1, 3]], 5: [[1, 5]], 10: [[1, 10], [4, 10], [1, 10], [6, 10], [1, 10], [2, 10]] };
+function numberWords() {
+  return (LICZBY_CIAGI[poziom()] || LICZBY_CIAGI[3]).map(([a, b]) => {
+    const tokens = []; for (let n = a; n <= b; n++) tokens.push({ s: String(n), gap: false });
+    return { label: tokens.map((t) => t.s).join(' '), tokens, liczby: true };
+  });
+}
+
+/* glos po kolei: kazde nagranie czeka na koniec poprzedniego (liczby nie wchodza sobie w slowo) */
+const VQ = { q: [], busy: false, gen: 0 };
+function vqSay(kind, key, onStart, onEnd) { VQ.q.push({ kind, key, onStart, onEnd }); if (!VQ.busy) vqNext(); }
+function vqPause(ms, onEnd) { VQ.q.push({ wait: ms, onEnd }); if (!VQ.busy) vqNext(); }
+function vqReset() { VQ.gen++; VQ.q = []; VQ.busy = false; }
+function vqNext() {
+  const it = VQ.q.shift(); if (!it) { VQ.busy = false; return; }
+  VQ.busy = true;
+  const gen = VQ.gen; let ended = false;
+  const end = () => { if (ended || gen !== VQ.gen) return; ended = true; if (it.onEnd) { try { it.onEnd(); } catch (e) { console.error(e); } } setTimeout(() => { if (gen === VQ.gen) vqNext(); }, 120); };
+  const start = (sec) => { if (gen !== VQ.gen) return; if (it.onStart) { try { it.onStart(sec); } catch (e) { console.error(e); } } };
+  if (it.wait != null) { setTimeout(end, it.wait); return; }
+  speak(it.kind, it.key, start, end);
+}
+function speak(kind, key, onStart, onEnd) {                                               // jak say(), ale zawsze konczy (onEnd), nawet bez dzwieku
+  let started = false;
+  const go = (sec) => { if (started) return; started = true; onStart(sec); };
+  if (!settings.sound || !settings.voice) { go(0.6); setTimeout(onEnd, 650); return; }
+  const url = sndUrl(kind, key);
+  if (url && actx) {
+    playUrl(url, 1, (sec) => { duckForVoice(sec); go(sec); setTimeout(onEnd, Math.round((sec || 0.8) * 1000)); });
+    setTimeout(() => { if (!started) { go(0.6); onEnd(); } }, 2500);                   // plik sie nie wczytal: dalej bez niego
+    return;
+  }
+  if (plVoice) {
+    try {
+      const u = new SpeechSynthesisUtterance(String(key).replace(/_/g, ' ').toLocaleLowerCase('pl-PL'));
+      u.lang = 'pl-PL'; u.voice = plVoice; u.rate = 0.85; u.pitch = 1.1;
+      u.onstart = () => go(1); u.onend = () => { go(1); onEnd(); };
+      speechSynthesis.speak(u);
+      setTimeout(() => { go(1); onEnd(); }, 5000);
+      return;
+    } catch (e) {}
+  }
+  go(0.6); setTimeout(onEnd, 700);
+}
+
+/* stan liczenia w jezdzie */
+const LZ = { on: false, cfg: null, ev: null, next: 0, typy: [], ti: 0, ni: {}, lastN: {}, sp: [], panel: null, done: 0, clear: null };
+/* 15.12 (Jakub: za dlugo sie czeka na kolejne zadania): pierwsze po 35 m, kolejne 70 m po skonczeniu poprzedniego (bylo 60 i 200) */
+const LZ_FIRST = 35, LZ_GAP = 70;
+const LZ_POOL = { 3: [1, 2, 2, 3, 3, 3], 5: [2, 3, 4, 4, 5, 5], 10: [3, 4, 5, 6, 7, 8, 9, 10] };
+const LZ_ILE = { 3: [1, 2, 3, 2, 3], 5: [2, 3, 4, 3, 4, 1], 10: [2, 3, 4, 3, 4, 1] };
+function liczStart(W) {
+  vqReset();
+  const p = CP && CP.rodzaj === 'liczenie' && W && W.type === 'road' ? CP : null;
+  LZ.on = !!p; LZ.cfg = p; LZ.ev = null; LZ.sp = []; LZ.panel = null; LZ.done = 0; LZ.ti = 0; LZ.ni = {}; LZ.lastN = {}; LZ.clear = null; LZ.lot = null;
+  LZ.next = LZ_FIRST;
+  LZ.typy = p ? ['policz', 'koszyk', 'ile'].filter((t) => (p[{ policz: 'grupy', koszyk: 'koszyk', ile: 'przelot' }[t]] || []).length) : [];
+  if (!LZ.typy.length) LZ.on = false;
+}
+function liczStop() { vqReset(); LZ.on = false; LZ.ev = null; LZ.sp = []; LZ.panel = null; LZ.clear = null; LZ.lot = null; }
+function lzPick(pool, key) {
+  let n = pool[Math.floor(Math.random() * pool.length)];
+  if (n === LZ.lastN[key] && pool.length > 1) n = pool[(pool.indexOf(n) + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length];
+  LZ.lastN[key] = n; return n;
+}
+function lzFree(z0, z1, it) {                         // czy odcinek trasy nie wchodzi w strefe bez liczenia (jaskinia, stado slonii planszy)
+  const L = (ride.world && ride.world.loop) || 0;
+  const zones = (LZ.cfg.bez || []).concat((it && it.bez) || []);
+  for (const zn of zones) for (let z = z0; z <= z1; z += 5) { const m = L ? ((z % L) + L) % L : z; if (m >= zn[0] && m < zn[1]) return false; }
+  return true;
+}
+function lzPanel(it, label, n) { LZ.panel = { it, label, n: n || 0, k: 0, big: '', pops: [], t0: time, tEnd: null }; }   // 15.12: n = ile kratek (tyle, ile rzeczy do policzenia)
+function lzFill(k) { const P = LZ.panel; if (!P) return; while (P.k < k) { P.k++; P.pops[P.k] = time; } P.big = String(k); }
+function lzFinish(Ex) {
+  const E = LZ.ev; if (!E || (Ex && Ex !== E)) return;   // 15.12: spozniony koniec glosu nie konczy nastepnego zadania
+  if (LZ.panel) LZ.panel.tEnd = time;
+  ride.stars++; LZ.done++;
+  const box = $('#hStarsBox'); if (box) { box.classList.remove('bump'); void box.offsetWidth; box.classList.add('bump'); }
+  ding(); sparkleAtRider(); confetti();
+  emit('liczenie', { typ: E.typ, n: E.n, co: E.it.formy[1] });
+  LZ.ev = null; LZ.next = ride.dist + LZ_GAP;
+}
+function liczBegin(typ, force) {                      // force: konsola Rowerek.licz('policz'), bez sprawdzania strefy
+  const p = LZ.cfg, list = p[{ policz: 'grupy', koszyk: 'koszyk', ile: 'przelot' }[typ]] || [];
+  if (!list.length) return false;
+  const lvl = poziom(), toGate = ride.nextMile - ride.dist;      // 15.12: zdarzenie musi sie skonczyc przed brama (fanfara)
+  for (let a = 0; a < list.length; a++) {
+    const ni = ((LZ.ni[typ] || 0) + a) % list.length, it = list[ni];
+    if (typ === 'policz') {
+      const n = lzPick(LZ_POOL[lvl], typ), od = it.odstep || 4, z0 = riderZ + 48, z1 = z0 + (n - 1) * od;
+      if (!force && (!lzFree(z0 - 34, z1 + 4, it) || toGate < z1 - riderZ + 22)) continue;
+      const side = it.strona || p.strona || -1, sp = [], off0 = it.off || RW + 1.2;
+      /* 15.12 (Jakub: liczymy malpy, a jedna buja sie na drzewie i nie jest policzona): it.wisi = jedno zwierze z grupy wisi na lianie */
+      const jw = it.wisi && n >= 2 ? 1 + Math.floor(Math.random() * (n - 1)) : -1;
+      let offMax = 0;
+      for (let j = 0; j < n; j++) {
+        const war = it.warianty ? it.warianty[j % it.warianty.length] : null, wisi = j === jw;
+        const inner = Object.assign({ c: Math.random(), face: -side }, wisi ? it.wisi : it.sp, wisi ? {} : war || {});
+        const off = side * (off0 + (wisi ? it.wisi.dalej || 0.8 : 0)); offMax = Math.max(offMax, Math.abs(off));
+        sp.push({ t: '__liczP', z: z0 + j * od, off, w: wisi ? 15 : 12, przed: wisi ? it.wisi.przed || 11 : 0, inner, num: 0, hopT: -9, hopH: wisi ? 0.1 : Math.min(0.5, (it.h || 1) * 0.18), badgeY: wisi ? it.wisi.badgeY || 4.2 : (it.h || 1) + 0.5 });
+      }
+      LZ.sp = sp; LZ.ni[typ] = ni + 1;
+      LZ.ev = { typ, it, n, k: 0, z0, z1, said: false, total: false, przed: Math.max(3, (it.h || 1) * 2.6 + 1) };
+      /* 15.12: zwierzeta stoja w glebi jak inne obiekty (nie na wierzchu). Zeby rosliny ich nie zaslanialy, miedzy sciezka a grupa jest
+         polana: rosliny po tej stronie, od 30 m przed kamera do konca grupy, znikaja w 1 s. Zwierzeta planszy tego samego rodzaju (it.ukryj)
+         chowaja sie w okolicy grupy, zeby na ekranie byly tylko te, ktore liczymy. */
+      LZ.clear = { side, a: 0.9, b: offMax + 1.6, z0: Math.max(z0 - 30, riderZ + 30), z1: z1 + 2, uk: it.ukryj ? new Set(it.ukryj) : null, uz0: z0 - 45, uz1: z1 + 30, t0: time, k: 0 };
+      return true;
+    }
+    if (typ === 'koszyk') {
+      const n = lzPick(LZ_POOL[lvl], typ), od = 11, z0 = riderZ + 42, z1 = z0 + (n - 1) * od;
+      if (!force && (!lzFree(z0 - 32, z1 + 4, it) || toGate < z1 - riderZ + 18)) continue;
+      const sp = [];
+      for (let j = 0; j < n; j++) sp.push({ t: '__liczK', z: z0 + j * od, off: 0, w: 3, img: it.img, rysuj: it.rysuj, h: it.h || 0.5, c: Math.random(), got: false });
+      LZ.sp = sp; LZ.ni[typ] = ni + 1;
+      LZ.ev = { typ, it, n, k: 0, z0, z1, said: false, total: false };
+      return true;
+    }
+    if (typ === 'ile') {
+      if (!force && toGate < 75) continue;
+      const n = lzPick(LZ_ILE[lvl].filter((x) => x <= lvl), typ), ptaki = [];
+      /* 15.12 (Jakub: papugi przelecialy za szybko): ptaki wlatuja powoli z prawej i zatrzymuja sie w powietrzu; liczymy je po kolei,
+         od lewej, a kazdy policzony odlatuje w lewo */
+      for (let j = 0; j < n; j++) ptaki.push({ hx: n === 1 ? 0.5 : 0.22 + 0.56 * j / (n - 1), hy: 0.31 + (j % 2 ? 0.06 : 0) + (Math.random() - 0.5) * 0.02, d: j * 0.45, num: 0, tl: null, c: Math.random() });
+      LZ.ni[typ] = ni + 1; LZ.sp = [];
+      LZ.ev = LZ.lot = { typ, it, n, k: 0, t0: time + 0.3, tin: 3.6, asked: false, ready: false, busy: false, nextT: 0, total: false, ptaki };
+      lzPanel(it, niceText('ILE ' + it.formy[2], '?'), n); LZ.panel.big = '?';
+      return true;
+    }
+  }
+  return false;
+}
+function liczTick() {
+  if (!LZ.on) return;
+  const E = LZ.ev;
+  if (LZ.clear) { LZ.clear.k = smooth(LZ.clear.t0, LZ.clear.t0 + 1, time); if (!E && riderZ > Math.max(LZ.clear.z1, LZ.clear.uz1) + 4) LZ.clear = null; }
+  if (!E) {
+    LZ.sp = LZ.sp.filter((sp) => sp.z > riderZ - 8);                                    // zwierzeta z poprzedniego liczenia znikaja za kamera
+    if (LZ.panel && LZ.panel.tEnd != null && time - LZ.panel.tEnd > 4) LZ.panel = null;
+    if (ride.dist < LZ.next) return;
+    const mile = Math.max(50, settings.milestone | 0), sinceGate = ride.dist - (ride.nextMile - mile);
+    if (ride.dist > mile && sinceGate < 18) { LZ.next = ride.dist + 18 - sinceGate; return; }   // tuz po bramie (fanfara): chwile pozniej
+    for (let a = 0; a < LZ.typy.length; a++) {
+      const typ = LZ.typy[(LZ.ti + a) % LZ.typy.length];
+      if (liczBegin(typ)) { LZ.ti = (LZ.ti + a + 1) % LZ.typy.length; return; }
+    }
+    LZ.next = ride.dist + 25;                                                            // nic tu nie pasuje (np. jaskinia): kawalek dalej
+    return;
+  }
+  const it = E.it;
+  if (E.typ === 'policz') {
+    if (!E.said && riderZ >= E.z0 - 32) {
+      E.said = true; lzPanel(it, niceText('POLICZMY ' + it.formy[1], '!'), E.n);   // 15.12 (Jakub): tyle kratek, ile zwierzat
+      vqSay('liczenie', 'POLICZMY ' + it.formy[1]);
+    }
+    /* duze zwierze liczy sie wczesniej, zeby numer nad nim byl na ekranie; 15.12: najwyzej jedno co 0,8 s (malpa na lianie liczy sie
+       z wiekszej odleglosci i wpadala razem z poprzednia) */
+    if (E.said && E.k < E.n && time >= (E.tk || 0) + 0.8 && riderZ >= LZ.sp[E.k].z - (LZ.sp[E.k].przed || E.przed)) {
+      const sp = LZ.sp[E.k]; E.k++; sp.num = E.k; sp.hopT = time; E.tk = time;
+      lzFill(E.k); if (LZ.panel) LZ.panel.label = niceText(NUMW[E.k], '');
+      vqSay('liczby', NUMW[E.k]);
+    }
+    if (E.k >= E.n && !E.total) {
+      E.total = true;
+      vqPause(250);
+      vqSay('liczenie', phraseKey(E.n, it), () => { if (LZ.panel) LZ.panel.label = countLabel(E.n, it); }, () => lzFinish(E));
+    }
+  } else if (E.typ === 'koszyk') {
+    if (!E.said && riderZ >= E.z0 - 30) {
+      E.said = true; lzPanel(it, niceText('ZBIERAMY DO KOSZYKA', '!'), E.n);
+      vqSay('liczenie', 'ZBIERAMY DO KOSZYKA');
+    }
+    for (const sp of LZ.sp) {
+      if (sp.got || riderZ < sp.z) continue;
+      sp.got = true; E.k++; ding(); sparkleAtRider();
+      if (!LZ.panel) lzPanel(it, '', E.n);
+      lzFill(E.k); LZ.panel.label = countLabel(E.k, it);
+      vqSay('liczenie', phraseKey(E.k, it));
+    }
+    if (E.k >= E.n && !E.total) {
+      E.total = true;
+      vqPause(200);
+      vqSay('liczenie', 'BRAWO', null, () => lzFinish(E));
+    }
+  } else if (E.typ === 'ile') {
+    const doleca = E.t0 + (E.n - 1) * 0.45 + E.tin;                                      // ostatni ptak stanal w powietrzu
+    if (!E.asked && time >= doleca - 0.8) { E.asked = true; vqSay('liczenie', 'ILE ' + it.formy[2], null, () => { E.ready = true; E.nextT = time + 0.3; }); }
+    if (E.ready && !E.busy && E.k < E.n && time >= E.nextT) {
+      const b = E.ptaki[E.k]; E.k++; b.num = E.k; b.tl = time; E.busy = true;
+      lzFill(E.k); if (LZ.panel) LZ.panel.label = niceText(NUMW[E.k], '');
+      const t1 = time; vqSay('liczby', NUMW[E.k], null, () => { E.busy = false; E.nextT = Math.max(time + 0.3, t1 + 1.2); });
+    }
+    if (E.k >= E.n && !E.busy && !E.total) {
+      E.total = true;
+      vqPause(250);
+      vqSay('liczenie', phraseKey(E.n, it), () => { if (LZ.panel) LZ.panel.label = countLabel(E.n, it); }, () => lzFinish(E));
+    }
+  }
+}
+/* obiekty liczenia na trasie: zwierze z planszy (podskok i numer nad glowa) i rzecz do koszyka nad sciezka */
+R.sprites.__liczP = function (c, sp, time, T) {
+  const fn = T.sprites[sp.inner.t], u = (time - sp.hopT) / 0.5;
+  c.save();
+  if (u >= 0 && u < 1) c.translate(0, -Math.sin(Math.PI * u) * sp.hopH);
+  if (fn) fn(c, sp.inner, time, T);
+  c.restore();
+  if (sp.num) liczBadge(c, sp.num, sp.badgeY + (u >= 0 && u < 1 ? Math.sin(Math.PI * u) * sp.hopH : 0), time - sp.hopT);
+};
+R.sprites.__liczK = function (c, sp, time, T) {
+  if (sp.got) return;
+  const y = 1.45 + Math.sin(time * 3 + sp.c * 6) * 0.06;
+  c.save(); c.translate(0, -y);
+  c.fillStyle = 'rgba(255,255,255,0.32)'; circle(c, 0, 0, 0.44);
+  c.rotate(Math.sin(time * 2 + sp.c * 5) * 0.14);
+  const im = sp.img && R.img(T, sp.img);
+  if (im) { let h = sp.h, w = h * im.width / im.height; if (w > 0.8) { h *= 0.8 / w; w = 0.8; } c.drawImage(im, -w / 2, -h / 2, w, h); }
+  else drawBanan(c, 0.62);
+  c.restore();
+};
+function liczBadge(c, num, y, age) {                   // numer nad policzonym zwierzeciem, w pikselach ekranu
+  const m = c.getTransform(), s = Math.hypot(m.a, m.b) || 1;
+  const r = clamp(0.3 * s, 10, 64) * (age < 0.3 ? 1 + 0.45 * (1 - age / 0.3) : 1);
+  c.save(); c.translate(0, -y); c.scale(1 / s, 1 / s);
+  c.fillStyle = 'rgba(255,255,255,0.35)'; circle(c, 0, 0, r * 1.35);
+  c.fillStyle = TILE_COLORS[(num - 1) % TILE_COLORS.length]; circle(c, 0, 0, r);
+  c.lineWidth = Math.max(1.5, r * 0.14); c.strokeStyle = '#ffffff'; c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.stroke();
+  c.fillStyle = '#ffffff'; c.font = '800 ' + (r * 1.25).toFixed(1) + 'px ' + FONT_D; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText(String(num), 0, r * 0.08);
+  c.restore();
+}
+function drawBanan(c, L) {                            // banan rysowany w kodzie (zastepstwo, dopoki nie ma rysunku), dlugosc L
+  const body = () => {
+    c.beginPath(); c.moveTo(-L * 0.5, -L * 0.1);
+    c.quadraticCurveTo(-L * 0.06, L * 0.5, L * 0.46, -L * 0.16);
+    c.quadraticCurveTo(L * 0.02, L * 0.03, -L * 0.5, -L * 0.1); c.closePath();
+  };
+  c.save(); c.rotate(-0.25); c.lineJoin = 'round';
+  body(); c.fillStyle = '#f7d54a'; c.fill();
+  c.save(); body(); c.clip();                                                         // jeden ton cienia przy dolnej krawedzi
+  c.fillStyle = '#e0b02a'; c.beginPath(); c.moveTo(-L * 0.5, -L * 0.02); c.quadraticCurveTo(-L * 0.06, L * 0.62, L * 0.46, -L * 0.06); c.quadraticCurveTo(-L * 0.06, L * 0.34, -L * 0.5, -L * 0.02); c.fill();
+  c.restore();
+  body(); c.lineWidth = L * 0.034; c.strokeStyle = '#2a2a3a'; c.stroke();
+  c.fillStyle = '#6b4a2b'; c.beginPath(); c.moveTo(L * 0.43, -L * 0.14); c.lineTo(L * 0.53, -L * 0.25); c.lineTo(L * 0.58, -L * 0.2); c.lineTo(L * 0.49, -L * 0.1); c.closePath(); c.fill(); c.stroke();
+  c.fillStyle = '#3a2a1a'; circle(c, -L * 0.49, -L * 0.1, L * 0.035);
+  c.restore();
+}
+function lzIcon(it, T) { return it && it.ikona && T ? R.img(T, it.ikona) : null; }
+/* ramka na 10 miejsc (2 rzedy po 5) u gory ekranu: duza cyfra, kratki z obrazkiem rzeczy i podpis */
+function liczPanel() {
+  const P = LZ.panel; if (!P) return;
+  const T = ride.world, c = fxC, W = fxCv.width, H = fxCv.height;
+  const a = P.tEnd != null ? 1 - smooth(3.2, 4, time - P.tEnd) : smooth(0, 0.3, time - P.t0); if (a < 0.01) return;
+  /* 15.12 (Jakub: 3 slonie albo 3 banany = 3 kratki): tyle kratek, ile rzeczy; do 5 w jednym rzedzie, wiecej w dwoch */
+  const N = clamp(P.n || 10, 1, 10), cols = N <= 5 ? N : Math.ceil(N / 2), rows = N <= 5 ? 1 : 2;
+  const ph = Math.min(H * 0.2, W * 0.13), cell = ph * 0.3, gp = cell * 0.14, gridW = cell * cols + gp * (cols - 1), numW = ph * 0.7, pad = ph * 0.1;
+  const lab = ph * 0.22, gridH = cell * rows + gp * (rows - 1);
+  c.font = '800 ' + (lab * 0.82).toFixed(0) + 'px ' + FONT_D;
+  const labW = P.label ? c.measureText(P.label).width + pad * 2 : 0;
+  const pw = Math.max(pad * 3 + numW + gridW, labW), x0 = (W - pw) / 2, y0 = H * 0.03, hh = pad * 2 + gridH + lab + pad * 0.6;
+  c.save(); c.globalAlpha = a;
+  c.fillStyle = 'rgba(255,255,255,0.9)'; rrect(c, x0, y0, pw, hh, ph * 0.14); c.fill();
+  c.lineWidth = Math.max(2, ph * 0.025); c.strokeStyle = 'rgba(29,37,52,0.18)'; c.stroke();
+  c.fillStyle = '#1d2534'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.font = '800 ' + (cell * 2.1).toFixed(0) + 'px ' + FONT_D;
+  const gx0 = x0 + (pw - (pad * 3 + numW + gridW)) / 2, bx = gx0 + pad + numW / 2, by = y0 + pad + gridH / 2;
+  if (P.big) {
+    const age = P.pops[P.k] != null ? time - P.pops[P.k] : 9, k = age >= 0 && age < 0.3 ? 1 + 0.3 * (1 - age / 0.3) : 1;
+    c.save(); c.translate(bx, by); c.scale(k, k); c.fillStyle = P.big === '?' ? '#2a7fd4' : '#e8475f'; c.fillText(P.big, 0, cell * 0.12); c.restore();
+  }
+  const gx = gx0 + pad * 2 + numW, gy = y0 + pad, im = lzIcon(P.it, T);
+  for (let j = 0; j < N; j++) {
+    const cx = gx + (j % cols) * (cell + gp), cy = gy + Math.floor(j / cols) * (cell + gp), on = j < P.k, t0 = P.pops[j + 1];
+    c.fillStyle = on ? '#fff4c9' : '#eceef3'; rrect(c, cx, cy, cell, cell, cell * 0.18); c.fill();
+    c.lineWidth = Math.max(1, cell * 0.05); c.strokeStyle = on ? 'rgba(232,71,95,0.55)' : 'rgba(29,37,52,0.16)'; c.stroke();
+    if (!on || t0 == null || time < t0) continue;
+    const age = time - t0, k = age < 0.25 ? 0.4 + 0.9 * (age / 0.25) : age < 0.4 ? 1.3 - 0.3 * ((age - 0.25) / 0.15) : 1;
+    c.save(); c.translate(cx + cell / 2, cy + cell / 2); c.scale(k, k);
+    if (im) { let w = cell * 0.86, h = w * im.height / im.width; if (h > cell * 0.86) { w *= cell * 0.86 / h; h = cell * 0.86; } c.drawImage(im, -w / 2, -h / 2, w, h); }
+    else if (P.it && P.it.rysuj === 'banan') { c.scale(cell, cell); drawBanan(c, 0.82); }
+    else { c.fillStyle = TILE_COLORS[j % TILE_COLORS.length]; circle(c, 0, 0, cell * 0.32); }
+    c.restore();
+  }
+  if (P.label) { c.fillStyle = '#1d2534'; c.font = '800 ' + (lab * 0.82).toFixed(0) + 'px ' + FONT_D; c.fillText(P.label, x0 + pw / 2, y0 + pad + gridH + lab * 0.55 + pad * 0.3); }
+  c.restore();
+}
+/* Ile ich jest? (15.12) ptaki wlatuja powoli z prawej, staja w powietrzu, a policzony ptak (z numerem) odlatuje w lewo.
+   LZ.lot zostaje po koncu zadania, az ostatni ptak zniknie z ekranu. Rysunki patrza w lewo. */
+function liczLot() {
+  const E = LZ.lot; if (!E) return;
+  const T = ride.world, fr = E.it.klatki || [];
+  const c = fxC, W = fxCv.width, H = fxCv.height;
+  let left = 0;
+  for (let j = 0; j < E.n; j++) {
+    const b = E.ptaki[j], u = (time - E.t0 - b.d) / E.tin; if (u < 0) { left++; continue; }
+    const im = R.img(T, fr[Math.floor(time * 8 + j * 1.3) % Math.max(1, fr.length)]) || R.img(T, fr[0]); if (!im) return;
+    const bw = H * (E.it.szer || 0.2), bh = bw * im.height / im.width, hx = b.hx * W - bw / 2, hy = b.hy * H - bh / 2;
+    const e = 1 - Math.pow(1 - Math.min(1, u), 3);
+    let x = lerp(W + bw * 0.3, hx, e) + Math.sin(time * 0.9 + b.c * 9) * bw * 0.05 * e, y = lerp(hy - H * 0.07, hy, e) + Math.sin(time * 2.6 + b.c * 7) * bh * 0.07;
+    if (b.tl != null) {
+      const v = time - b.tl; if (v > 3.2) continue;
+      x -= (hx + bw * 1.4) * Math.pow(Math.min(1, v / 2.6), 1.7); y -= H * 0.08 * Math.min(1, v / 2.6);
+    }
+    left++;
+    const gr = c.createRadialGradient(x + bw / 2, y + bh / 2, 0, x + bw / 2, y + bh / 2, bw * 0.62);   // jasna poswiata: ptak odcina sie od zieleni
+    gr.addColorStop(0, 'rgba(255,255,255,0.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = gr; c.fillRect(x - bw * 0.2, y + bh / 2 - bw * 0.65, bw * 1.4, bw * 1.3);
+    c.drawImage(im, x, y, bw, bh);
+    if (b.num) {                                                // numer nad policzonym ptakiem
+      const age = time - b.tl, r = H * 0.032 * (age < 0.3 ? 1 + 0.45 * (1 - age / 0.3) : 1), bx = x + bw / 2, by = y - r * 0.6;
+      c.fillStyle = 'rgba(255,255,255,0.4)'; circle(c, bx, by, r * 1.35);
+      c.fillStyle = TILE_COLORS[(b.num - 1) % TILE_COLORS.length]; circle(c, bx, by, r);
+      c.lineWidth = Math.max(1.5, r * 0.14); c.strokeStyle = '#ffffff'; c.beginPath(); c.arc(bx, by, r, 0, Math.PI * 2); c.stroke();
+      c.fillStyle = '#ffffff'; c.font = '800 ' + (r * 1.25).toFixed(1) + 'px ' + FONT_D; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(String(b.num), bx, by + r * 0.08);
+    }
+  }
+  if (!left && LZ.ev !== E) LZ.lot = null;
+}
+function liczPreloadKeys() {
+  const out = [];
+  if (!CP) return out;
+  for (let n = 1; n <= 10; n++) out.push('liczby/' + normKey(NUMW[n]));
+  out.push('liczenie/' + normKey('BRAWO'));
+  if (CP.rodzaj !== 'liczenie') return out;
+  out.push('liczenie/' + normKey('ZBIERAMY DO KOSZYKA'));
+  const top = poziom();
+  for (const k of ['grupy', 'koszyk', 'przelot']) for (const it of CP[k] || []) {
+    out.push('liczenie/' + normKey('ILE ' + it.formy[2]), 'liczenie/' + normKey('POLICZMY ' + it.formy[1]));
+    for (let n = 1; n <= top; n++) out.push('liczenie/' + normKey(phraseKey(n, it)));
+  }
+  return out;
+}
+/* obrazek do napisu po ciagu liczb: ramka na 10 miejsc z N kropkami */
+function tenFramePic(n) {
+  const cell = 60, gp = 10, cv = document.createElement('canvas'); cv.width = cell * 5 + gp * 6; cv.height = cell * 2 + gp * 3;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#ffffff'; rrect(c, 0, 0, cv.width, cv.height, 16); c.fill();
+  for (let j = 0; j < 10; j++) {
+    const x = gp + (j % 5) * (cell + gp), y = gp + Math.floor(j / 5) * (cell + gp);
+    c.fillStyle = '#eceef3'; rrect(c, x, y, cell, cell, 10); c.fill();
+    if (j < n) { c.fillStyle = TILE_COLORS[j % TILE_COLORS.length]; circle(c, x + cell / 2, y + cell / 2, cell * 0.34); }
+  }
+  return cv;
+}
 
 /* ================= views ================= */
 function makeView(canvas) { const c = canvas.getContext('2d'); return { cv: canvas, c, bg: c, top: c, layered: false, W: 0, H: 0, F: 0, HOR: 0, rider: { x: 0, y: 0, s: 1 } }; }
@@ -420,9 +862,10 @@ function softFor(im, w, h, r, top, wrap) {        // the picture at its size on 
   if (r > 0 && 'filter' in x) {
     const p = Math.min(w, Math.ceil(4 * r) + 2), pad = document.createElement('canvas'); pad.width = w + 2 * p; pad.height = h;
     const y = pad.getContext('2d'); y.imageSmoothingQuality = 'high';
-    y.drawImage(src, p, 0, w, h);
-    if (wrap) { y.drawImage(src, p - w, 0, w, h); y.drawImage(src, p + w, 0, w, h); }
-    else { y.save(); y.translate(p, 0); y.scale(-1, 1); y.drawImage(src, 0, 0, w, h); y.restore(); y.save(); y.translate(p + 2 * w, 0); y.scale(-1, 1); y.drawImage(src, 0, 0, w, h); y.restore(); }
+    const i0 = src.width > 8 ? 1 : 0, iw = src.width - 2 * i0, ih = src.height;   // 15.12: bez skrajnych kolumn (patrz drawImgLayer)
+    y.drawImage(src, i0, 0, iw, ih, p, 0, w, h);
+    if (wrap) { y.drawImage(src, i0, 0, iw, ih, p - w, 0, w, h); y.drawImage(src, i0, 0, iw, ih, p + w, 0, w, h); }
+    else { y.save(); y.translate(p, 0); y.scale(-1, 1); y.drawImage(src, i0, 0, iw, ih, 0, 0, w, h); y.restore(); y.save(); y.translate(p + 2 * w, 0); y.scale(-1, 1); y.drawImage(src, i0, 0, iw, ih, 0, 0, w, h); y.restore(); }
     x.filter = 'blur(' + r + 'px)'; x.drawImage(pad, -p, 0); x.filter = 'none';
   } else x.drawImage(src, 0, 0, w, h);
   if (top) { x.globalCompositeOperation = 'destination-in'; const gr = x.createLinearGradient(0, 0, 0, h * top); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)'); x.fillStyle = gr; x.fillRect(0, 0, w, h); }
@@ -476,11 +919,15 @@ function drawImgLayer(v, T, L) {
   const per = 2 * ww;
   let off = (bgX * W * (L.par || 0) + (L.drift || 0) * ENV.time * W + (L.x || 0) * W) % per; if (off < 0) off += per;
   if (L.alpha != null) c.globalAlpha = L.alpha;
+  /* 15.12 (Jakub: co jakis czas pionowe ciemne migajace kreski od gory ekranu do horyzontu): przy skalowaniu karta graficzna probkuje
+     tez piksele spoza obrazka i skrajna kolumna kafla wychodzi ciemna i polprzezroczysta. Kafel bierze obrazek bez skrajnej kolumny
+     z kazdej strony, wiec na styku kafli sa tylko piksele ze srodka obrazka. */
+  const sx0 = im.width > 8 ? 1 : 0, sw0 = im.width - 2 * sx0, sh0 = im.height;
   for (let x = -off, n = 0; x < W; x += ww, n++) {
     if (x + ww <= 0) continue;
     const xa = Math.round(x), wa = Math.round(x + ww) - xa;        // whole pixels: tiles meet without a gap or a doubled edge
-    if (L.mirror !== false && (n & 1)) { c.save(); c.translate(xa + wa, y); c.scale(-1, 1); c.drawImage(im, 0, 0, wa, hh); c.restore(); }
-    else c.drawImage(im, xa, y, wa, hh);
+    if (L.mirror !== false && (n & 1)) { c.save(); c.translate(xa + wa, y); c.scale(-1, 1); c.drawImage(im, sx0, 0, sw0, sh0, 0, 0, wa, hh); c.restore(); }
+    else c.drawImage(im, sx0, 0, sw0, sh0, xa, y, wa, hh);
   }
   c.globalAlpha = 1;
 }
@@ -709,29 +1156,74 @@ function drawArchAt(c, p) {
 }
 
 const DYN = new Map(), DST = { z: 0, time: 0, speed: 0, dt: 0 };
+const SHC = { cv: null, c: null };
+/* 15.12: polany na chwile, np. tam, gdzie zwierze przechodzi przez sciezke (swiat wola R.polana): obiekty planszy (nieruchome)
+   z odcinka z0..z1, |off| (albo off po stronie side) miedzy a i b, znikaja w 0,6 s; polana konczy sie, gdy Kajtek ja minie */
+const POL = [];
+R.polana = (o) => { if (state === 'ride' && o && o.z1 > o.z0) POL.push(Object.assign({ side: 0, a: 0.9, b: 6, t0: time, k: 0 }, o)); };
+function polanyTick() {
+  for (let j = POL.length - 1; j >= 0; j--) { const P = POL[j]; P.k = smooth(P.t0, P.t0 + 0.6, time); if (riderZ > P.z1 + 4) POL.splice(j, 1); }
+}                  // 15.12: zaciemnienie z wycietym swiatlem lampki (T.shadeCut)
 function collectDynamic(T, rz, time, spd) {
   DYN.clear();
+  const add = (sp) => { const i = Math.floor(sp.z / SEG); let b = DYN.get(i); if (!b) DYN.set(i, b = []); b.push(sp); };
+  if (LZ.sp.length && state === 'ride' && ride.world === T) for (const sp of LZ.sp) add(sp);   // 15.12: liczenie w glebi, jak inne obiekty
   if (!T.dynamic) return;
   DST.dt = clamp(time - DST.time, 0, 0.1); DST.z = rz; DST.time = time; DST.speed = spd;
   let l; try { l = T.dynamic(DST); } catch (e) { console.error('dynamic() w swiecie ' + T.id, e); T.dynamic = null; return; }
   if (!l) return;
-  for (const sp of l) { const i = Math.floor(sp.z / SEG); let b = DYN.get(i); if (!b) DYN.set(i, b = []); b.push(sp); }
+  for (const sp of l) add(sp);
+}
+/* 15.12: zwierzeta i rzeczy do liczenia rysuja sie w glebi (DYN); ta funkcja rysuje je jeszcze raz nad nocnym zaciemnieniem
+   (z kryciem k), tak jak bliskie litery, zeby dziecko widzialo zaby i slonie takze w nocy. */
+function drawCountSprites(v, T, time, k) {
+  const c = v.c, by = new Map();
+  for (const sp of LZ.sp) { const i = Math.floor(sp.z / SEG); let b = by.get(i); if (!b) by.set(i, b = []); b.push(sp); }
+  const HZ = T.haze;
+  for (let n = DRAWN; n >= 1; n--) {
+    const l = by.get(PTS[n].i); if (!l) continue;
+    const p = PTS[n], fogT = fogFor(p.dz);
+    if (HZ) { c.globalAlpha = k * (1 - smooth(DRAWN * SEG * 0.82, DRAWN * SEG, p.dz)); AER.hz = fogT; AER.r = (HZ.soft || 0) * smooth(HZ.sharp || 14, HZ.blur || 140, p.dz) * v.H / 720; AER.fog = T._fogCss; c.drawImage = aerDraw; }
+    else c.globalAlpha = k * (1 - fogT * 0.85);
+    const sun = SUN.on; SUN.on = false;              // bez drugiego cienia
+    const gw = v.gw; v.gw = false;
+    const pass = R.pass; R.pass = true;               // plamy pod stopami i cienie juz sa
+    drawSpriteList(v, T, l, n, time, true);
+    R.pass = pass; v.gw = gw; SUN.on = sun;
+    if (HZ) delete c.drawImage;
+    c.globalAlpha = 1;
+  }
 }
 function drawSpriteList(v, T, list, n, time, moving) {
   const c = v.c, p = PTS[n];
+  let CL = LZ.clear; if (CL && (state !== 'ride' || ride.world !== T)) CL = null;
+  const inC = CL && !moving && p.z >= CL.z0 && p.z <= CL.z1, inU = CL && CL.uk && p.z >= CL.uz0 && p.z <= CL.uz1;
+  let inP = null;
+  if (POL.length && !moving && state === 'ride' && ride.world === T) for (const P of POL) if (p.z >= P.z0 && p.z <= P.z1) (inP || (inP = [])).push(P);
   for (const sp of list) {
     const fn = T.sprites[sp.t] || R.sprites[sp.t];
     if (!fn || fn.flat) continue;
+    let hide = 0, ga = -1;                           // 15.12: polana przy grupie do liczenia (LZ.clear)
+    if ((inC || inU) && sp.t.charCodeAt(0) !== 95) {
+      const o = sp.off * CL.side;
+      if ((inU && CL.uk.has(sp.t)) || (inC && o > CL.a && o < CL.b)) { if (CL.k > 0.99) continue; hide = CL.k; }
+    }
+    if (inP && sp.t.charCodeAt(0) !== 95) {
+      let hk = 0; for (const P of inP) { const o = P.side ? sp.off * P.side : Math.abs(sp.off); if (o > P.a && o < P.b) hk = Math.max(hk, P.k); }
+      if (hk > 0.99) continue; hide = Math.max(hide, hk);
+    }
     let sx = p.sx, sy = p.sy, s = p.s;
     if (moving && n < DRAWN) { const q = PTS[n + 1], t = clamp(sp.z / SEG - p.i, 0, 1); sx += (q.sx - sx) * t; sy += (q.sy - sy) * t; s += (q.s - s) * t; }
     const x = sx + sp.off * s, reach = s * (sp.w || 8);
     if (x < -reach || x > v.W + reach) continue;
+    if (hide > 0) { ga = c.globalAlpha; c.globalAlpha = ga * (1 - hide); }
     if (SUN.on) sunFor(s, v.camY - p.y, v.F, 1);     // the same shadow lies flatter the further away it is; shapes drawn in code are ~1 m tall
     c.save(); c.translate(x, sy); c.scale(s, s);
     try { fn(c, sp, time, T); } catch (e) { console.error('obiekt "' + sp.t + '" w swiecie ' + T.id, e); T.sprites[sp.t] = () => {}; }
     c.restore();
     if (v.gw) glowDepth(v, T, fn, sp, x, sy, s, time, c.globalAlpha);   // 01.12: swiatla w warstwie z glebia (T.glowOcclude)
     else if (fn.glow && v.glow) v.glow.push({ g: fn.glow, sp, x, y: sy, s, a: c.globalAlpha });   // swiatla rysowane po zaciemnieniu (T.glow)
+    if (ga >= 0) c.globalAlpha = ga;
     if (R.debug && s > 6) {                          // Rowerek.debug = true: podpisy obiektow, do kadrow dla grafikow
       const lab = String(sp.t).replace(/^zaslona_/, '') + (sp.h ? ' ' + (+sp.h).toFixed(1) + ' m' : ''), ga = c.globalAlpha;
       c.font = '700 13px ' + FONT_D; const tw = c.measureText(lab).width + 10, ly = sy - (sp.h || 1.6) * s - 24;
@@ -1166,9 +1658,24 @@ function renderScene(v, T, rz, spd, time, crank) {
     if (flats) drawFlats(v, T, n, time);
   }
   if (v.lateTok) {
-    const sc = T.shadeColor || '8,24,44', sg = T.shadeGrad || [0.32, 0.78], gr = c.createRadialGradient(W / 2, HOR, H * 0.08, W / 2, HOR, Math.max(W, H) * 0.75);
-    gr.addColorStop(0, 'rgba(' + sc + ',' + (shadeK * sg[0]).toFixed(3) + ')'); gr.addColorStop(1, 'rgba(' + sc + ',' + (shadeK * sg[1]).toFixed(3) + ')');
-    c.fillStyle = gr; c.fillRect(0, 0, W, H);
+    const sc = T.shadeColor || '8,24,44', sg = T.shadeGrad || [0.32, 0.78];
+    if (T.shadeCut) {                                 // 15.12: swiat wycina w zaciemnieniu miejsce oswietlone lampka (zamiast rozjasniac je na szaro)
+      const k = 0.5, sw = Math.ceil(W * k), sh = Math.ceil(H * k);
+      if (!SHC.cv) { SHC.cv = document.createElement('canvas'); SHC.c = SHC.cv.getContext('2d'); }
+      if (SHC.cv.width !== sw || SHC.cv.height !== sh) { SHC.cv.width = sw; SHC.cv.height = sh; }
+      const x = SHC.c, g2 = x.createRadialGradient(W / 2 * k, HOR * k, H * 0.08 * k, W / 2 * k, HOR * k, Math.max(W, H) * 0.75 * k);
+      g2.addColorStop(0, 'rgba(' + sc + ',' + (shadeK * sg[0]).toFixed(3) + ')'); g2.addColorStop(1, 'rgba(' + sc + ',' + (shadeK * sg[1]).toFixed(3) + ')');
+      x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'copy'; x.globalAlpha = 1; x.fillStyle = g2; x.fillRect(0, 0, sw, sh);
+      x.globalCompositeOperation = 'destination-out'; x.setTransform(k, 0, 0, k, 0, 0);
+      try { T.shadeCut(x, v, shadeK, time); } catch (e) { console.error('shadeCut w swiecie ' + T.id, e); T.shadeCut = null; }
+      x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1;
+      c.drawImage(SHC.cv, 0, 0, W, H);
+    } else {
+      const gr = c.createRadialGradient(W / 2, HOR, H * 0.08, W / 2, HOR, Math.max(W, H) * 0.75);
+      gr.addColorStop(0, 'rgba(' + sc + ',' + (shadeK * sg[0]).toFixed(3) + ')'); gr.addColorStop(1, 'rgba(' + sc + ',' + (shadeK * sg[1]).toFixed(3) + ')');
+      c.fillStyle = gr; c.fillRect(0, 0, W, H);
+    }
+    if (LZ.sp.length && state === 'ride' && ride.world === T && shadeK > 0.05) drawCountSprites(v, T, time, clamp(shadeK * 1.15, 0, 0.85));
     for (const n of v.lateTok) {                     // near letters stay bright; from 22 to 34 m they fade into the darkened ones
       const tok = collectibleAt(PTS[n].i); if (!tok) continue;
       c.globalAlpha = 1 - smooth(LATE_DZ - 12, LATE_DZ, PTS[n].dz); drawCollectible(c, PTS[n], tok, time); c.globalAlpha = 1;
@@ -1212,7 +1719,7 @@ function renderScene(v, T, rz, spd, time, crank) {
     try { T.rider.draw(c, RST, T); } catch (e) { console.error('rider.draw w swiecie ' + T.id, e); T.rider.draw = null; }
     c.restore();
   } else drawRider(c, rxx, ry, s, crank, lean, spd > 0.2, T.rider);
-  v.rider.x = rxx; v.rider.y = ry - (T.rider && T.rider.top || 1.15) * s; v.rider.s = s;
+  v.rider.x = rxx; v.rider.y = ry - (T.rider && T.rider.top || 1.15) * s; v.rider.s = s; v.rider.gx = rxx; v.rider.gy = ry;   // gx, gy: punkt pod kolem (15.12, T.shadeCut)
 }
 
 /* ================= particle overlay (snow, dust) ================= */
@@ -1328,6 +1835,7 @@ function preloadSounds(worldId) {
   for (const w of words) want.push('slowa/' + normKey(w.label));
   const WW = wordsWorld();
   for (const w of words) { const x = wordExtra(WW, w.label); if (x && x.podpis) want.push('podpisy/' + normKey(x.podpis)); }
+  for (const key of liczPreloadKeys()) want.push(key);                           // 11.12: liczby i frazy liczenia
   for (const key of want) { const url = Snd.files[key]; if (url) getBuffer(url).catch(() => {}); }
 }
 function startAmbient(worldId) {
@@ -1827,6 +2335,8 @@ function startRide() {
   sw.hidden = true;
   AQ.t = 0; AQ.ema = 0; AQ.slow = AQ.fast = 0;
   rebuildWords();
+  liczStart(W);                                       // 11.12: pakiet Liczenie (zdarzenia co ok. 200 m)
+  POL.length = 0;
   audioInit(); if (actx && actx.state === 'suspended') actx.resume().catch(() => {});
   state = 'ride'; document.body.classList.add('riding'); cursorWake();
   riderZ = 0; simV = 0; simFixed = 0; idleT = 0; worldV = 0; bgX = 0;
@@ -1836,7 +2346,7 @@ function startRide() {
   preloadSounds(W.id); if (!startWorldSound(W)) startAmbient(W.id);
   requestWake();
   $('#hWord').dataset.key = '';
-  $('#hStarsLbl').textContent = cycle.length ? 'słowa' : 'gwiazdki';
+  $('#hStarsLbl').textContent = cycle.length && !(CP && CP.rodzaj === 'liczby') ? 'słowa' : 'gwiazdki';   // liczby: gwiazdka za kazdy ciag
   updateHud();
   $('#hMenu').focus({ preventScroll: true });
   emit('start', { world: W.id });
@@ -1847,13 +2357,14 @@ function endRide() {
   state = 'menu'; document.body.classList.remove('riding'); cursorWake();
   if (drv && drv.leave) drv.leave(W);
   mainCv.style.display = 'block';
-  setWind(0); stopAmbient(); stopWorldSound();
+  setWind(0); stopAmbient(); stopWorldSound(); liczStop();
   try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
   $('#nudge').classList.remove('show');
   if (ride.dist > 5) {
     totals.km += ride.dist / 1000; totals.best = Math.max(totals.best, ride.dist); totals.rides++; totals.words += ride.words;
     store.set('totals', totals);
-    const what = cycle.length ? '<b>' + ride.words + '</b> ' + plural(ride.words, 'ułożone słowo', 'ułożone słowa', 'ułożonych słów') : '<b>' + ride.stars + '</b> ' + plural(ride.stars, 'gwiazdka', 'gwiazdki', 'gwiazdek');
+    const lb = CP && CP.rodzaj === 'liczby', ns = lb ? ride.words : ride.stars;
+    const what = cycle.length && !lb ? '<b>' + ride.words + '</b> ' + plural(ride.words, 'ułożone słowo', 'ułożone słowa', 'ułożonych słów') : '<b>' + ns + '</b> ' + plural(ns, 'gwiazdka', 'gwiazdki', 'gwiazdek');
     $('#tLast').innerHTML = 'Ostatnio: <b>' + fmtDist(ride.dist) + '</b>, ' + what + ', <b>' + fmtTime(ride.t) + '</b>';
   }
   updateTotals();
@@ -1885,13 +2396,14 @@ function showCelebrate(big, small, pic) {
   el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
   clearTimeout(showCelebrate.tm); showCelebrate.tm = setTimeout(() => el.classList.remove('show'), long ? 5600 : 3500);
 }
-function bravo() { const name = (settings.name || '').trim(); return name ? 'Brawo, ' + name + '!' : 'Brawo!'; }
+function bravo() { const name = childName(); return name ? 'Brawo, ' + name + '!' : 'Brawo!'; }
 function sparkleAtRider() {
   const W = ride.world;
   if (W && W.type === 'road') sparkle(mainView.rider.x, mainView.rider.y, mainView.rider.s);
   else sparkle(fxCv.width * 0.5, fxCv.height * 0.62, fxCv.height * 0.12);
 }
 function onCollect(k) {
+  if (CP && CP.rodzaj === 'liczenie') return;          // 11.12: przy liczeniu nic nie wisi co 15 m
   ding(); sparkleAtRider();
   if (!cycle.length) {
     ride.stars++;
@@ -1901,8 +2413,18 @@ function onCollect(k) {
   }
   const e = cycle[k % cycle.length], w = words[e.wi];
   ride.letters++;
-  say(settings.collect === 'sylaby' ? 'sylaby' : 'litery', e.s);
+  if (w.liczby) say('liczby', NUMW[+e.s] || e.s);     // 11.12: pakiet Liczby, Ola czyta liczbe
+  else say(settings.collect === 'sylaby' ? 'sylaby' : 'litery', e.s);
   emit('collect', { token: e.s, word: w.label, index: e.ti });
+  if (e.last && w.liczby) {                            // koniec ciagu liczb: ramka z kropkami i "Brawo!"
+    ride.words++; ride.holdUntil = ride.t + 3; ride.holdWi = e.wi;
+    const box = $('#hStarsBox'); box.classList.remove('bump'); void box.offsetWidth; box.classList.add('bump');
+    fanfare('slowo'); confetti();
+    showCelebrate(w.label, bravo(), tenFramePic(+e.s));
+    setTimeout(() => { if (state === 'ride') say('liczenie', 'BRAWO'); }, 900);
+    emit('word', { word: w.label, liczby: true });
+    return;
+  }
   if (e.last) {
     const WW = wordsWorld(), x = wordExtra(WW, w.label), pic = x && x.img ? R.img(WW, x.img) : null;   // 06.12: obrazek i podpis do slowa
     ride.words++; ride.holdUntil = ride.t + (pic ? 5 : 3); ride.holdWi = e.wi;
@@ -1990,11 +2512,12 @@ function frame(ms) {
     riderZ += d; ride.dist += d; ride.t += dt; sessDist += d;
     const got = Math.floor(ride.dist / collectGap());
     while (ride.got < got) { onCollect(ride.got); ride.got++; }
+    liczTick(); polanyTick();
     if (ride.dist >= ride.nextMile) { onMilestone(ride.nextMile); ride.nextMile += Math.max(50, settings.milestone | 0); }
     idleT = worldV < 0.3 ? idleT + dt : 0;
     const nudge = $('#nudge');
     const wantNudge = idleT > 5 && ride.t > 3;
-    if (wantNudge !== nudge.classList.contains('show')) { nudge.textContent = 'Pedałuj' + ((settings.name || '').trim() ? ', ' + settings.name.trim() : '') + '!'; nudge.classList.toggle('show', wantNudge); }
+    if (wantNudge !== nudge.classList.contains('show')) { nudge.textContent = 'Pedałuj' + (childName() ? ', ' + childName() : '') + '!'; nudge.classList.toggle('show', wantNudge); }
     drawV = worldV;
     worldSoundTick(riderZ, worldV, dt, time);
     setWind(worldV);
@@ -2011,6 +2534,7 @@ function frame(ms) {
   FR.dt = dt; FR.time = time; FR.now = now; FR.speed = drawV; FR.z = riderZ; FR.dist = ride.dist; FR.crank = crank; FR.state = state;
   if (W && drv) drv.frame(W, FR);
   if (state === 'ride' && drv && drv.overlayTokens) drawOverlayTokens(time);
+  if (state === 'ride' && LZ.on) { liczLot(); liczPanel(); }
   updateFx(dt);
   if (R._ev.tick) emit('tick', FR);
 
@@ -2058,14 +2582,79 @@ function markWorld() {
 function selectWorld(id) { settings.world = id; saveSettings(); markWorld(); $('#startWarn').hidden = true; lazyStart = null; if (WEB && WEB.lazy) ensureWorld(R.worlds[id]); rebuildWords(); showWordsUi(); }
 /* 06.12: pole ze slowami pokazuje slowa, ktore beda zbierane: planszy (gdy je ma i zaznaczono "Slowa z planszy") albo wlasne */
 function wordsNote() {
+  markPack();
   const n = $('#wordsSrcNote'); if (!n) return;
-  const W = selectedWorld(), has = !!(W && W.slowa);
+  const W = selectedWorld(), p = activePack(W), has = !!p;
   n.hidden = !has;
-  if (has) n.textContent = wordsWorld() ? 'Słowa planszy „' + W.name + '”. Żeby wpisać własne, odznacz albo zacznij pisać w polu.' : 'Własne słowa. Zaznacz „Słowa z planszy”, żeby wrócić do słów tej planszy.';
+  const pn = has && worldPacks(W).length > 1 ? ', pakiet „' + p.nazwa + '”' : '';
+  if (has) n.textContent = wordsWorld() ? 'Słowa planszy „' + W.name + '”' + pn + '. Żeby wpisać własne, odznacz albo zacznij pisać w polu.' : 'Własne słowa. Zaznacz „Słowa z planszy” albo wybierz pakiet, żeby wrócić do słów tej planszy.';
+}
+/* 10.12.2026: rzad przyciskow z pakietami planszy (Słowa, Więcej słów, potem Liczenie). Widoczny, gdy plansza ma co najmniej dwa pakiety.
+   Element tworzy silnik, wiec strona (holaolastories.com) i START.bat nie potrzebuja zmian w index.html. */
+function packSeg() {
+  let seg = $('#segPack');
+  if (!seg) {
+    const col = $('#segCollect'); if (!col) return null;
+    seg = document.createElement('div'); seg.className = 'seg'; seg.id = 'segPack';
+    seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Pakiet nauki');
+    col.parentNode.insertBefore(seg, col);
+  }
+  return seg;
+}
+function markPack() {
+  const seg = packSeg(); if (!seg) return;
+  const W = selectedWorld(), l = worldPacks(W), p = activePack(W);
+  seg.style.display = l.length > 1 ? '' : 'none';
+  const sig = (W ? W.id : '') + '|' + l.map((x) => x.key + ':' + x.nazwa).join(',');
+  if (seg.dataset.sig !== sig) {
+    seg.dataset.sig = sig; seg.textContent = '';
+    for (const x of l) {
+      const b = document.createElement('button'); b.type = 'button'; b.dataset.pack = x.key; b.textContent = x.nazwa;
+      b.addEventListener('click', () => selectPack(x.key));
+      seg.append(b);
+    }
+  }
+  const on = settings.wordsSrc !== 'wlasne';
+  seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(on && !!p && b.dataset.pack === p.key)));
+  markLevel();
+}
+/* 11.12.2026: przy pakietach Liczenie i Liczby zamiast Litery/Sylaby/Gwiazdki i pola ze slowami jest poziom: 1-3, 1-5, 1-10.
+   Poziom jest jeden dla dziecka (settings.poziom), nie dla planszy. Rzad tworzy silnik, bez zmian w index.html. */
+function levelSeg() {
+  let seg = $('#segLevel');
+  if (!seg) {
+    const col = $('#segCollect'); if (!col) return null;
+    seg = document.createElement('div'); seg.className = 'seg'; seg.id = 'segLevel';
+    seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Poziom liczenia');
+    for (const v of POZIOMY) {
+      const b = document.createElement('button'); b.type = 'button'; b.dataset.poziom = String(v); b.textContent = '1–' + v;
+      b.addEventListener('click', () => { settings.poziom = v; saveSettings(); rebuildWords(); markLevel(); refreshThumbs(); });
+      seg.append(b);
+    }
+    col.parentNode.insertBefore(seg, col.nextSibling);
+  }
+  return seg;
+}
+function markLevel() {
+  const seg = levelSeg(); if (!seg) return;
+  const on = !!CP, col = $('#segCollect'), box = $('#wordsBox'), hint = $('#wordsHint');
+  seg.style.display = on ? '' : 'none';
+  if (col) col.style.display = on ? 'none' : '';
+  if (box) box.style.display = on ? 'none' : '';
+  const v = poziom();
+  seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.poziom === v)));
+  if (on && hint) hint.textContent = CP.rodzaj === 'liczby'
+    ? 'Cyfry wiszą nad ścieżką po kolei, od 1 do ' + v + '. Ola czyta każdą liczbę, a po ostatniej mówi „Brawo!”.' + (v === 10 ? ' Na tym poziomie co drugi ciąg zaczyna się od innej liczby.' : '')
+    : 'Co około 200 metrów Ola liczy z dzieckiem: zwierzęta przy drodze, rzeczy do koszyka albo ptaki na niebie, do ' + (v === 3 ? 'trzech' : v === 5 ? 'pięciu' : 'dziesięciu') + '. Nie ma złych odpowiedzi: każde liczenie kończy się wynikiem Oli.';
+}
+function selectPack(key) {
+  const W = selectedWorld(); if (!W || !worldPacks(W).some((x) => x.key === key)) return;
+  settings.pakiet[W.id] = key; settings.wordsSrc = 'plansza'; saveSettings();
+  rebuildWords(); showWordsUi(); refreshThumbs();
 }
 function showWordsUi() {
   const ta = $('#sWords'); if (!ta) return;
-  const W = selectedWorld(), has = !!(W && W.slowa), row = $('#sWordsWorldRow'), cb = $('#sWordsWorld');
+  const W = selectedWorld(), has = !!activePack(W), row = $('#sWordsWorldRow'), cb = $('#sWordsWorld');
   if (row) row.hidden = !has;
   if (cb) cb.checked = settings.wordsSrc !== 'wlasne';
   if (document.activeElement !== ta) ta.value = wordsText();
@@ -2074,9 +2663,16 @@ function showWordsUi() {
 function markCollect() {
   document.querySelectorAll('#segCollect button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.collect === settings.collect)));
   $('#wordsBox').classList.toggle('off', settings.collect === 'gwiazdki');
-  $('#wordsHint').textContent = settings.collect === 'sylaby' ? 'Myślnik dzieli słowo na sylaby: KA-JE-TAN. Po ostatniej sylabie aplikacja czyta całe słowo.' : settings.collect === 'litery' ? 'Litery po kolei układają słowo na górze ekranu. Po ostatniej literze aplikacja czyta całe słowo. Myślniki są pomijane.' : 'Gwiazdka co 15 metrów, bez liter.';
+  $('#wordsHint').textContent = settings.collect === 'sylaby' ? 'Myślnik dzieli słowo na sylaby: KA-JO. Po ostatniej sylabie aplikacja czyta całe słowo.' : settings.collect === 'litery' ? 'Litery po kolei układają słowo na górze ekranu. Po ostatniej literze aplikacja czyta całe słowo. Myślniki są pomijane.' : 'Gwiazdka co 15 metrów, bez liter.';
+  markLevel();
 }
 function refreshThumbs() { buildWorldCards(); }
+function childNote() {                              // 22.12: pod polem imienia: co bedzie na ekranie
+  const n = $('#childNote'); if (!n) return;
+  const s = childSyl();
+  n.textContent = s ? 'Na ekranie: „Pedałuj, ' + childName() + '!”. Pierwsze słowo: ' + s + '.' : 'Bez imienia: „Pedałuj!” i pierwsze słowo KA-JO.';
+  const nu = $('#nudge'); if (nu) nu.textContent = 'Pedałuj' + (childName() ? ', ' + childName() : '') + '!';
+}
 function bindNum(id, key, min, max) {
   const el = $(id); el.value = settings[key];
   el.addEventListener('change', () => { const v = parseFloat(String(el.value).replace(',', '.')); if (isFinite(v)) { settings[key] = clamp(v, min, max); saveSettings(); } el.value = settings[key]; if (key === 'letterGap' || key === 'milestone') refreshThumbs(); });
@@ -2094,8 +2690,14 @@ function bindUi() {
     if (vFiles.length) $('#startWarn').hidden = true;
   });
   bindNum('#sCirc', 'circ', 600, 2400); bindNum('#sRatio', 'ratio', 0.8, 4); bindNum('#sMax', 'maxKmh', 10, 60); bindNum('#sBoost', 'boost', 0, 150); bindNum('#sMile', 'milestone', 50, 2000); bindNum('#recKmh', 'recKmh', 2, 60); bindNum('#sGap', 'letterGap', 8, 200);
-  $('#sName').value = settings.name;
-  $('#sName').addEventListener('input', () => { settings.name = $('#sName').value.slice(0, 20); saveSettings(); });
+  const sc = $('#sChild'), nx = $('#btnNextChild');   // 22.12: imie dziecka (index.html bez tych pol dziala jak dotad, bez imienia)
+  if (sc) {
+    sc.value = child;
+    sc.addEventListener('input', () => { setChild(sc.value); rebuildWords(); childNote(); clearTimeout(bindUi.tc); bindUi.tc = setTimeout(refreshThumbs, 400); });
+    sc.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sc.blur(); startRide(); } });
+  }
+  if (nx) nx.addEventListener('click', () => { setChild(''); if (sc) { sc.value = ''; sc.focus(); } rebuildWords(); childNote(); refreshThumbs(); });
+  childNote();
   $('#sSound').checked = !!settings.sound;
   $('#sSound').addEventListener('change', () => { settings.sound = $('#sSound').checked; saveSettings(); if (settings.sound) { audioInit(); if (state === 'ride' && ride.world && ride.world.sound) startWorldSound(ride.world); } else { setWind(0); stopWorldSound(); } });
   $('#sMusic').checked = !!settings.music;
@@ -2165,7 +2767,11 @@ R.sound = () => WS.W ? {                                                        
 } : null;
 function wsGlosna() { let b = null; for (const k in (WS.mm || {})) { const M = WS.mm[k]; if (M.on && (!b || M.g.gain.value > b.g.gain.value)) b = M; } return b; }
 R.musicSeek = (sec, key) => { const M = key ? WS.mm && WS.mm[key] : wsGlosna(); if (!M) return; const a = M.p[M.i].a; a.currentTime = sec < 0 ? Math.max(0, a.duration + sec) : sec; };   // test petli muzyki: Rowerek.musicSeek(-12), Rowerek.musicSeek(-12, 'noc')
-R.state = () => ({ state, kmh: worldV * 3.6, cad: BT.cadence, src: BT.src, dist: ride.dist, stars: ride.stars, words: ride.words, letters: ride.letters, world: settings.world, bt: BT.status, worlds: R.order.slice(), sounds: Object.keys(Snd.files).length });
+R.state = () => ({ state, kmh: worldV * 3.6, cad: BT.cadence, src: BT.src, dist: ride.dist, stars: ride.stars, words: ride.words, letters: ride.letters, world: settings.world, bt: BT.status, worlds: R.order.slice(), sounds: Object.keys(Snd.files).length, pack: (activePack(selectedWorld()) || {}).key || null,
+  poziom: poziom(), liczenie: LZ.on ? { ev: LZ.ev && LZ.ev.typ, n: LZ.ev && LZ.ev.n, k: LZ.ev && LZ.ev.k, done: LZ.done, next: Math.round(LZ.next), sp: LZ.sp.length } : null });
+R._lz = LZ; R._dyn = DYN;                                           // do testow liczenia
+R.licz = (typ) => (state === 'ride' && LZ.on && !LZ.ev) ? liczBegin(typ || LZ.typy[LZ.ti % LZ.typy.length], true) : false;   // konsola: Rowerek.licz('policz' | 'koszyk' | 'ile')
+R.poziom = (v) => { if (POZIOMY.indexOf(+v) >= 0) { settings.poziom = +v; saveSettings(); rebuildWords(); markLevel(); } return poziom(); };
 R.sim = (kmh) => { simFixed = clamp(+kmh || 0, 0, 60); };
 R.jump = (m) => { riderZ = Math.max(0, +m || 0); };   // podglad dowolnego miejsca trasy przy budowaniu planszy
 
@@ -2240,6 +2846,7 @@ window.addEventListener('keydown', (e) => {
 });
 if (/[?&]dev\b/.test(location.search)) R.on && R.on('tick', function devAuto() { if (state === 'ride' && !DEV.el && !devAuto.done) { devAuto.done = true; R.dev(true); } });
 R.select = selectWorld;
+R.pack = (key) => { if (key != null) selectPack(key); const W = selectedWorld(), p = activePack(W); return { world: W && W.id, pack: p && p.key, packs: worldPacks(W).map((x) => x.key), words: words.map((w) => w.label) }; };   // konsola: Rowerek.pack('rozszerzony')
 R.startRide = startRide; R.endRide = endRide;
 R.start = () => {
   if (booted) return;
