@@ -85,6 +85,22 @@
   /* cien rzucony przez slonce (z lewej, zza plecow) i ciemniejsza plamka tam, gdzie postac dotyka sniegu */
   function cien(c, im, w, h, flip, sink) { R.shadow(c, im, -w / 2, -h * (1 - (sink || 0)), w, h, flip); }
   function stopa(c, rx, a) { c.fillStyle = 'rgba(30,55,95,' + (a || 0.2) + ')'; g.ell(c, 0, 0, rx, rx * 0.2); }
+  /* 15.12 wieczor, partia 9 (Codex, narzedzia/grafiki/obrobka_partia09.py): klatki chodu pingwina i piskla, pingwin zjezdza na brzuchu, foka sunie,
+     wydrzyk i petrele, pingwin wyskakuje z wody, pochwodziob, foka w przereblu. H9 = wysokosc pliku w metrach, OX9 = gdzie w szerokosci stoja stopy.
+     Rysunki patrza w LEWO. Bez tych plikow zostaje to, co bylo */
+  const H9 = { pingwin_idzie: 1.172, piskle_idzie: 0.635, pingwin_zjezdza: 0.66, foka_sunie: 0.96, wydrzyk_leci: 1.226, petrel_leci: 0.819,
+    pingwin_wyskok: 1.356, pochwodziob: 0.519, foka_przerebel: 0.538 };
+  const OX9 = { pingwin_idzie: 0.499, piskle_idzie: 0.509, pingwin_zjezdza: 0.585, foka_sunie: 0.543, pochwodziob: 0.49, foka_przerebel: 0.624 };
+  const k9 = (T, s, n) => R.img(T, n == null ? s : s + '_' + n);
+  /* klatka n zestawu s, stopy w (0, 0); w 1 = idzie w prawo (rysunek odbity); st = polowa plamy pod stopami (ulamek szerokosci, 0 = bez) */
+  function rys9(c, T, s, n, w1, st, skala) {
+    const im = k9(T, s, n); if (!im || im.__zast) return false;
+    const h = H9[s] * (skala || 1), w = h * im.width / im.height, ox = OX9[s] == null ? 0.5 : OX9[s];
+    R.shadow(c, im, w1 > 0 ? -w * (1 - ox) : -w * ox, -h * 0.99, w, h, w1 > 0);
+    if (st !== 0) stopa(c, w * (st || 0.3));
+    c.save(); if (w1 > 0) c.scale(-1, 1); c.drawImage(im, -w * ox, -h * 0.99, w, h); c.restore();
+    return true;
+  }
   function wariant(keys, o) {                         // wariant wg sp.v (np. rozne gory lodowe), a jesli pliku brak, nastepny wczytany
     const cards = keys.map((k) => R.card(k, o));
     return function (c, sp, time, T) {
@@ -210,6 +226,85 @@
       c.fillStyle = '#6b4a2b'; c.fillRect(-r * 0.7, -r * 1.42, 0.05, r * 0.62);                       // choragiewka z kolorem domku
       c.beginPath(); c.moveTo(-r * 0.7 + 0.05, -r * 1.42); c.lineTo(-r * 0.7 + 0.05 + r * 0.42, -r * 1.3); c.lineTo(-r * 0.7 + 0.05, -r * 1.18); c.closePath(); c.fillStyle = door; c.fill(); outline(c, 0.018);
     },
+    /* 15.12 (Jakub: wiecej zycia na planszach): pingwiny i foki przechodza przez sciezke, albatros przelatuje nisko (przejscia) */
+    fokaIdzie(c, sp, time, T) {
+      const u = time * 2.2 + sp.c * 10, ga = c.globalAlpha, e = sp.u || 0;
+      c.globalAlpha = ga * sm(0, 0.08, e) * (1 - sm(0.92, 1, e));
+      if (k9(T, 'foka_sunie', 0)) {                                         // partia 9: sunie jak gasienica, 2 klatki
+        rys9(c, T, 'foka_sunie', Math.floor(time * 1.5 + sp.c * 2) % 2, sp.do > sp.od ? 1 : -1, 0.34, (sp.k || 0.85) / 0.85);
+        c.globalAlpha = ga; return;
+      }
+      c.translate(0, -Math.max(0, Math.sin(u)) * 0.07); c.rotate(Math.sin(u) * 0.05 * (sp.face || 1));
+      sprites.foka(c, sp, time, T); c.globalAlpha = ga;
+    },
+    pingwinIdzie(c, sp, time, T) {
+      const ga = c.globalAlpha, e = sp.u || 0; if (e < 0) return;
+      c.globalAlpha = ga * sm(0, 0.08, e) * (1 - sm(0.92, 1, e));
+      /* partia 9: dorosly 4 klatki chodu, pisklak 2 klatki kolysania; kolysanie z boku na bok zostaje */
+      const dor = sp.h > 0.9, s = dor ? 'pingwin_idzie' : 'piskle_idzie', w1 = sp.do > sp.od ? 1 : -1;
+      if (k9(T, s, 0)) {
+        const fps = dor ? 5.2 : 4.2, n = Math.floor(time * fps + sp.c * 4) % (dor ? 4 : 2);
+        c.rotate(Math.sin(time * fps * Math.PI / (dor ? 2 : 1) + sp.c * 9) * 0.04);
+        rys9(c, T, s, n, w1, 0.32, sp.h / (dor ? 1.12 : 0.62));
+      } else sprites.pingwin(c, sp, time, T);
+      c.globalAlpha = ga;
+    },
+    /* partia 9: pingwin zjezdza na brzuchu przez sciezke, odpycha sie lapkami (2 klatki) */
+    zjezdza(c, sp, time, T) {
+      const ga = c.globalAlpha, e = sp.u || 0; if (e < 0) return;
+      c.globalAlpha = ga * sm(0, 0.06, e) * (1 - sm(0.94, 1, e));
+      c.translate(0, -Math.abs(Math.sin(time * 7 + sp.c * 5)) * 0.01);
+      rys9(c, T, 'pingwin_zjezdza', Math.floor(time * 3.5 + sp.c * 2) % 2, sp.do > sp.od ? 1 : -1, 0.4);
+      c.fillStyle = 'rgba(245,250,255,0.7)';                                // pyl sniegu za nim
+      for (let j = 0; j < 4; j++) g.ell(c, (sp.do > sp.od ? -1 : 1) * (0.55 + j * 0.16), -0.02 - j * 0.015, 0.09 - j * 0.015, 0.04);
+      c.globalAlpha = ga;
+    },
+    /* partia 9: wydrzyk przelatuje nisko (2 klatki skrzydel); stadko 3-5 petreli snieznych nad lodem */
+    wydrzyk(c, sp, time, T) {
+      const im = k9(T, 'wydrzyk_leci', Math.floor(time * 4.2 + sp.c * 5) % 2); if (!im) return;
+      const e = sp.u || 0, h = H9.wydrzyk_leci, w = h * im.width / im.height, ga = c.globalAlpha;
+      c.globalAlpha = ga * sm(0, 0.1, e) * (1 - sm(0.9, 1, e));
+      c.translate(0, -(sp.y + Math.sin(Math.PI * e) * 0.6)); c.rotate(-(sp.do > sp.od ? 1 : -1) * Math.cos(Math.PI * e) * 0.07);
+      if (sp.do > sp.od) c.scale(-1, 1); c.drawImage(im, -w / 2, -h / 2, w, h); c.globalAlpha = ga;
+    },
+    petrele(c, sp, time, T) {
+      const e = sp.u || 0, ga = c.globalAlpha, w1 = sp.do > sp.od ? 1 : -1;
+      c.globalAlpha = ga * sm(0, 0.1, e) * (1 - sm(0.9, 1, e));
+      for (let j = 0; j < (sp.n || 4); j++) {
+        const im = k9(T, 'petrel_leci', Math.floor(time * 6 + j * 1.7 + sp.c * 3) % 2); if (!im) break;
+        const h = H9.petrel_leci * 0.8, w = h * im.width / im.height;
+        c.save(); c.translate(-w1 * j * 0.9 + Math.sin(j * 2.1) * 0.3, -(sp.y + j * 0.28 * (j % 2 ? 1 : -0.6) + Math.sin(time * 2 + j) * 0.1));
+        if (w1 > 0) c.scale(-1, 1); c.drawImage(im, -w / 2, -h / 2, w, h); c.restore();
+      }
+      c.globalAlpha = ga;
+    },
+    /* partia 9: pingwin wyskakuje z wody na lod przy brzegu (woda po prawej), chwile stoi i odchodzi */
+    wyskok(c, sp, time, T) {
+      const P = 13, t = (time + sp.c * 50) % P, ga = c.globalAlpha; if (t > 6) return;
+      if (t < 0.9) {
+        const im = k9(T, 'pingwin_wyskok'); if (!im) return;
+        const u = t / 0.9, h = H9.pingwin_wyskok * 0.85, w = h * im.width / im.height, x = 1.6 * (1 - u), y = -Math.sin(Math.PI * u) * 0.9;
+        if (u < 0.3) { c.fillStyle = 'rgba(240,248,255,' + (0.6 * (1 - u / 0.3)).toFixed(2) + ')'; g.ell(c, 1.6, 0, 0.35, 0.07); }
+        c.save(); c.translate(x, y - h * 0.5 * Math.min(1, u * 3)); c.rotate(-0.5 + u * 0.9); c.drawImage(im, -w / 2, -h / 2, w, h); c.restore();
+        return;
+      }
+      const u = (t - 0.9) / 5.1, idzie = u > 0.45;
+      c.globalAlpha = ga * (1 - sm(0.85, 1, u)); c.translate(idzie ? -(u - 0.45) * 2.6 : 0, 0);
+      rys9(c, T, 'pingwin_idzie', idzie ? Math.floor(time * 5.2) % 4 : 0, -1, 0.32, 0.95); c.globalAlpha = ga;
+    },
+    /* partia 9: pochwodziob drobi przy sciezce tam i z powrotem (2 klatki) */
+    pochwodziob(c, sp, time, T) {
+      const ph = time * 0.22 + sp.c * 20, w1 = Math.cos(ph) > 0 ? 1 : -1;
+      c.translate(Math.sin(ph) * 1.1, -Math.abs(Math.sin(time * 9 + sp.c * 7)) * 0.015);
+      rys9(c, T, 'pochwodziob', Math.floor(time * 5 + sp.c * 3) % 2, w1, 0.3);
+    },
+    albatrosNisko(c, sp, time, T) {
+      const im = R.img(T, Math.floor(time * 3.2 + sp.c * 5) % 2 ? 'albatros_2' : 'albatros_1'); if (!im) return;
+      const e = sp.u || 0, w = 2.6, h = w * im.height / im.width, ga = c.globalAlpha;
+      c.globalAlpha = ga * sm(0, 0.1, e) * (1 - sm(0.9, 1, e));
+      c.translate(0, -(sp.y + Math.sin(Math.PI * e) * 0.8)); c.rotate(-(sp.face || 1) * Math.cos(Math.PI * e) * 0.08); c.scale(sp.face || 1, 1);
+      c.drawImage(im, -w / 2, -h / 2, w, h); c.globalAlpha = ga;
+    },
     foka(c, sp, time, T) {
       const fk = ['foka', 'foka_2', 'foka_3'][(sp.v || 0) % 3];                       // R04, R11, R12; bez nowych plikow foka_lezy
       const im = ((sp.k || 1) < 0.7 && R.img(T, 'foka_maluch')) || R.img(T, fk) || R.img(T, 'foka');   // rysunki fok patrza w lewo, ta z kodu w prawo
@@ -242,9 +337,11 @@
     /* foka wygladajaca z oczka wodnego obok trasy */
     fokaWOczku(c, sp, time, T) {
       const up = clamp(Math.sin(time * 0.7 + sp.c * 30) * 1.6 + 0.3, 0, 1);
-      const im = R.img(T, 'foka_glowa');                               // glowa foki (R05): 40 cm, wystaje z wody szyja, nie ucieta kreska
+      const p9 = k9(T, 'foka_przerebel', up > 0.75 ? 1 : 0);              // partia 9: wynurza sie (0), rozglada z usmiechem (1); dol ucieta prosto
+      const im = p9 || R.img(T, 'foka_glowa');                         // glowa foki (R05): 40 cm, wystaje z wody szyja, nie ucieta kreska
+      if (p9 && (sp.c > 0.5 ? 1 : -1) > 0) c.scale(-1, 1);
       if (im) {
-        const h = 0.4, w = h * im.width / im.height, y = 0.03 + (1 - up) * 0.4, rr = w * 0.6 + Math.sin(time * 2.2 + sp.c * 9) * 0.02, ra = (0.3 + 0.45 * up).toFixed(2);
+        const h = p9 ? H9.foka_przerebel * 0.85 : 0.4, w = h * im.width / im.height, y = 0.03 + (1 - up) * 0.4, rr = w * 0.6 + Math.sin(time * 2.2 + sp.c * 9) * 0.02, ra = (0.3 + 0.45 * up).toFixed(2);
         c.strokeStyle = 'rgba(235,245,255,' + ra + ')'; c.lineWidth = 0.022;
         c.beginPath(); c.ellipse(0, 0, rr, 0.06, 0, Math.PI, Math.PI * 2); c.stroke();              // tyl kregu na wodzie
         c.save(); c.beginPath(); c.rect(-1, -2, 2, 2); c.clip(); c.drawImage(im, -w / 2, y - h * 0.82, w, h); c.restore();
@@ -429,6 +526,9 @@
       out.push({ t: 'slon', off: Math.max(RW + 3, sh - 2 - rnd(i, 102) * 2.5), c: rnd(i, 103), face: rnd(i, 104) < 0.5 ? -1 : 1, k: 0.9 + rnd(i, 105) * 0.2, v: Math.floor(rnd(i, 106) * 3) });
     }
     if (kolonia && sh < 20 && rnd(i, 96) < 0.05) out.push({ t: 'fokaWOczku', off: sh + 1.5 + rnd(i, 97) * 7, c: rnd(i, 98) });
+    /* 15.12 wieczor, partia 9: pingwiny wyskakuja z wody na lod przy brzegu; pochwodzioby drobia przy sciezce */
+    if (sh > RW + 3 && sh < 16 && ((kolonia && (zl - Z.foki[0]) % 29 === 7) || (!kolonia && rnd(i, 121) < 0.006))) out.push({ t: 'wyskok', off: sh - 0.3, c: rnd(i, 122), w: 6 });
+    if (!mount && rnd(i, 123) < (inZ(zl, 'wioska') || kolonia ? 0.02 : 0.006)) { const side = rnd(i, 124) < 0.5 ? -1 : 1, off = side * (RW + 0.9 + rnd(i, 125) * 2.2); if (side < 0 || off < sh - 1.5) out.push({ t: 'pochwodziob', off, c: rnd(i, 126), w: 4 }); }
     return out;
   }
 
@@ -437,8 +537,47 @@
   const fish = Array.from({ length: 4 }, (_, k) => ({ t: 'rybka', z: 0, off: 0, u: 2, face: 1, w: 12, wait: 1 + k * 1.3 }));
   const dyn = [];
   let caveOpen = 0;                                     // 0 = jaskinia widziana z zewnatrz, 1 = Kajo wjezdza do srodka
+  /* 15.12: losowe przejscia przez sciezke co 70-130 m (nie w czasie liczenia): stadko pingwinow gesiego, foka albo nisko albatros */
+  const LOS = { next: 80, p: [] };
+  R._losW = LOS;
+  let SWIAT_W = null;                                   // swiat, ktory teraz jedzie (dzien albo noc): dynamic() wolane jako T.dynamic()
+  function przejscia(st) {
+    if (LOS.next > st.z + 400 || LOS.next < st.z - 400) LOS.next = st.z + 12;   // skok po trasie
+    if (LOS.p.length) {
+      let zyje = false;
+      for (const p of LOS.p) {
+        const u = (st.time - p.t0) / p.czas; p.u = u;
+        if (u <= 1 && p.z > st.z - 2) { zyje = true; if (u >= 0) { p.off = p.od + (p.do - p.od) * u; dyn.push(p); } }
+      }
+      if (!zyje) { LOS.p = []; LOS.next = st.z + 70 + Math.random() * 60; }
+      return;
+    }
+    const lz = R._lz;
+    if (st.z < LOS.next || st.dt <= 0 || (lz && lz.ev)) return;
+    const v = clamp(st.speed || 0, 0, 8), dir = Math.random() < 0.5 ? 1 : -1, r = Math.random();
+    let typ = R._losTypW || (r < 0.45 ? 'pingwiny' : r < 0.58 ? 'zjezdza' : r < 0.76 ? 'foka' : r < 0.86 ? 'albatros' : r < 0.93 ? 'wydrzyk' : 'petrele');   // R._losTypW: do testow
+    if ((typ === 'zjezdza' && !R.img(SWIAT_W, 'pingwin_zjezdza_0')) || (typ === 'wydrzyk' && !R.img(SWIAT_W, 'wydrzyk_leci_0')) || (typ === 'petrele' && !R.img(SWIAT_W, 'petrel_leci_0'))) typ = 'albatros';   // partia 9 bez plikow
+    const lot = typ === 'albatros' || typ === 'wydrzyk' || typ === 'petrele';
+    const czas = typ === 'pingwiny' ? 7 : typ === 'foka' ? 8.5 : typ === 'zjezdza' ? 3.4 : typ === 'petrele' ? 3.8 : 3.2, n = typ === 'pingwiny' ? 2 + Math.floor(Math.random() * 3) : 1;
+    const z = st.z + 5 + Math.random() * 3 + v * (czas + (n - 1) * 0.9) * 0.78, zw = wrap(z), sh = shore(z);   // blisko, schodza ze sciezki przed Kajtkiem
+    const jaskinia = zw > Z.jaskinia[0] - 25 && zw < Z.jaskinia[1] + 5;
+    if (jaskinia || (!lot && sh < 8)) { LOS.next = st.z + 25; return; }
+    const t0 = st.time;
+    if (!lot && R.polana) R.polana({ z0: z - 3, z1: z + 1, a: 0.9, b: 3 });   // bryly i zaspy nie zaslaniaja przejscia
+    if (typ === 'pingwiny') for (let j = 0; j < n; j++) {
+      const dor = j === 0 || Math.random() < 0.6, h = dor ? 1.1 : 0.62;
+      LOS.p.push({ t: 'pingwinIdzie', z: z + (Math.random() - 0.5) * 0.6, od: -dir * 5, do: dir * 5, off: -dir * 5, czas, t0: t0 + j * 0.9, u: -1, h, v: 2, pv: dor ? Math.floor(Math.random() * 5) : 0, face: dor ? dir : -dir, hop: dor ? 0 : 1, c: Math.random(), w: 6 });
+    }
+    else if (typ === 'zjezdza') LOS.p.push({ t: 'zjezdza', z, od: -dir * 5.5, do: dir * 5.5, off: -dir * 5.5, czas, t0, u: 0, c: Math.random(), w: 6 });
+    else if (typ === 'wydrzyk') LOS.p.push({ t: 'wydrzyk', z, od: -dir * 8, do: dir * 8, off: -dir * 8, czas, t0, u: 0, y: 2.6, c: Math.random(), w: 10 });
+    else if (typ === 'petrele') LOS.p.push({ t: 'petrele', z, od: -dir * 9, do: dir * 9, off: -dir * 9, czas, t0, u: 0, y: 3.2, n: 3 + Math.floor(Math.random() * 3), c: Math.random(), w: 12 });
+    else if (typ === 'foka') LOS.p.push({ t: 'fokaIdzie', z, od: -dir * 4, do: dir * 4, off: -dir * 4, czas, t0, u: 0, v: Math.floor(Math.random() * 3), k: 0.85, face: dir, c: Math.random(), w: 8 });
+    else LOS.p.push({ t: 'albatrosNisko', z, od: -dir * 9, do: dir * 9, off: -dir * 9, czas, t0, u: 0, y: 4.2, face: dir, c: Math.random(), w: 12 });
+  }
   function dynamic(st) {
+    if (this && this._img) SWIAT_W = this;
     dyn.length = 0; zPasy = st.z;
+    przejscia(st);
     const dEnt = Z.jaskinia[0] - wrap(st.z), inside = dEnt <= 3.5 && dEnt > -(Z.jaskinia[1] - Z.jaskinia[0]) - 5;
     caveOpen = st.dt > 0 ? clamp(caveOpen + (inside ? 1 : -1) * st.dt * 3, 0, 1) : (inside ? 1 : 0);
     if (hugo.on) {
@@ -707,6 +846,8 @@
     };
   }
   const NOC = NOWE_FOTO.concat(['tlo', 'snieg', 'szlak', 'kraina', 'gora', 'bryly', 'plyta', 'dziura', 'wejscie', 'klif', 'zaspa', 'skala', 'bryly_2', 'zaspa_2', 'gora_iglica', 'gora_kopula', 'skala_2', 'kra_1', 'kra_2', 'kra_plaska_1', 'kra_plaska_2', 'kra_plaska_3'], PASY.map((p) => p[0]));
+  const SLOWA_PODST = 'MA-MA O-LA\nTA-TA KU-BA\nA-DA\nMA-JA\nTAJ-GA\nDO-LAR\nKA-JO\nHU-GO\nFO-KA\nRY-BA\nWO-DA\nRO-WER';
+  const SLOWA_WIECEJ = 'PIN-GWIN\nAL-BA-TROS\nDO-MEK\nKRA\nLÓD\nŚNIEG\nSKA-ŁA\nGÓ-RA\nJAS-KI-NIA';
   function wyspa(noc) {
     const assets = {
       tlo: 'plany/tlo.webp', snieg: 'plany/snieg.webp', szlak: 'plany/szlak.webp', woda: 'plany/woda.webp',
@@ -723,6 +864,10 @@
       foka_glowa: 'plany/foka_glowa.webp', rybka: 'plany/rybka.webp', kajo_macha: 'plany/kajo_macha.webp',
       albatros_1: 'plany/albatros_1.webp', albatros_2: 'plany/albatros_2.webp'
     };
+    /* 15.12 wieczor: partia 9 (rysunki, w nocy te same pliki) */
+    for (const [k, n] of [['pingwin_idzie', 4], ['piskle_idzie', 2], ['pingwin_zjezdza', 2], ['foka_sunie', 2], ['wydrzyk_leci', 2], ['petrel_leci', 2], ['pochwodziob', 2], ['foka_przerebel', 2]])
+      for (let q = 0; q < n; q++) assets[k + '_' + q] = 'plany/' + k + '_' + q + '.webp';
+    assets.pingwin_wyskok = 'plany/pingwin_wyskok.webp';
     for (let k = 1; k <= 16; k++) assets['kajtek_rower_' + k] = 'plany/kajtek_rower_' + k + '.webp';   // R01, dzien i noc te same
     for (const k of NOWE) assets[k] = 'plany/' + k + '.webp';                                                  // 21.11: warianty od Codexa
     for (const p of PASY) assets[p[0]] = 'plany/' + p[0] + '.webp';                                           // 23.11: pasy przy horyzoncie (F33-F37)
@@ -759,14 +904,42 @@
       flats: true, avoid: true,
       /* 06.12.2026: slowa planszy do nauki liter i sylab (kolejnosc: znane imiona, potem nowe) i obrazki do nich.
          Nagrania: dzwieki/litery, sylaby, slowa, podpisy (glos Oli, ElevenLabs 4-6.12). Psy Tajga i Dolar: obrazki zamowione u Codexa. */
-      slowa: 'MA-MA O-LA\nTA-TA KU-BA\nKA-JE-TAN\nA-DA\nMA-JA\nTAJ-GA\nDO-LAR\nKA-JO\nHU-GO\nFO-KA\nRY-BA\nWO-DA\nRO-WER',
+      /* 10.12.2026: pakiety nauki (silnik 10.12). Słowa = dotychczasowe 13 słów; Więcej słów = zwierzęta i miejsca wyspy
+         (nagrania 10.12, wybór Jakuba). slowa = oba pakiety razem, dla starszego silnika bez pakietów. */
+      pakiety: {
+        podstawowy: { rodzaj: 'slowa', jezyk: 'pl', nazwa: 'Słowa', slowa: SLOWA_PODST },
+        rozszerzony: { rodzaj: 'slowa', jezyk: 'pl', nazwa: 'Więcej słów', slowa: SLOWA_WIECEJ },
+        /* 11.12.2026: pakiety Liczenie i Liczby (silnik 11.12, opis w ROZBUDOWA.md). Nagrania Oli 10.12 w dzwieki/liczenie i dzwieki/liczby.
+           Grupy stoja po lewej (morze jest po prawej); pingwiny i domki nie w wiosce, foki nie przy kolonii, w jaskini bez liczenia. */
+        liczenie: {
+          rodzaj: 'liczenie', jezyk: 'pl', nazwa: 'Liczenie', strona: -1, bez: [[620, 780]],
+          grupy: [
+            { formy: ['PINGWIN', 'PINGWINY', 'PINGWINÓW'], r: 'm', sp: { t: 'pingwin', h: 1.1, v: 0 }, warianty: [{ pv: 0 }, { pv: 1 }, { pv: 2 }, { pv: 3 }, { pv: 4 }], off: 2.4, odstep: 3.6, h: 1.25, ikona: 'pingwin_przod', bez: [[320, 530]], ukryj: ['pingwin'] },
+            { formy: ['FOKA', 'FOKI', 'FOK'], r: 'z', sp: { t: 'foka', k: 0.9 }, warianty: [{ v: 0 }, { v: 1 }, { v: 2 }], off: 3.0, odstep: 4.6, h: 0.8, ikona: 'foka', bez: [[1550, 1710]], ukryj: ['foka'] },
+            { formy: ['DOMEK', 'DOMKI', 'DOMKÓW'], r: 'm', sp: { t: 'iglo', h: 1.15 }, off: 4.4, odstep: 7.5, h: 2.2, ikona: 'domek', bez: [[320, 530]], ukryj: ['iglo'] }
+          ],
+          koszyk: [{ formy: ['RYBA', 'RYBY', 'RYB'], r: 'z', img: 'rybka', h: 0.36, ikona: 'rybka' }],
+          przelot: [{ formy: ['ALBATROS', 'ALBATROSY', 'ALBATROSÓW'], r: 'm', klatki: ['albatros_1', 'albatros_2'], ikona: 'albatros_1', szer: 0.34 }]
+        },
+        liczby: { rodzaj: 'liczby', jezyk: 'pl', nazwa: 'Liczby' }
+      },
+      slowa: SLOWA_PODST + '\n' + SLOWA_WIECEJ,
       obrazki: {
         KAJO: { img: 'kajo_macha', podpis: 'PINGWIN KAJO' },
         HUGO: { img: 'hugo', podpis: 'WIELORYB HUGO' },
         FOKA: { img: 'foka_2' },
         RYBA: { img: 'rybka' },
         TAJGA: { podpis: 'PIES TAJGA' },
-        DOLAR: { podpis: 'PIES DOLAR' }
+        DOLAR: { podpis: 'PIES DOLAR' },
+        PINGWIN: { img: 'pingwin_przod' },
+        ALBATROS: { img: 'albatros_1' },
+        DOMEK: { img: 'domek' },
+        KRA: { img: 'kra_1' },
+        'LÓD': { img: 'bryly' },
+        'ŚNIEG': { img: 'zaspa' },
+        'SKAŁA': { img: 'skala' },
+        'GÓRA': { img: 'gora' },
+        JASKINIA: { img: 'wejscie' }
       },
       /* Kajtek: blondyn w kasku. Kajo na rowerku zostaje w pliku: rider: { draw: kajoNaRowerku, top: 1.05 } */
       rider: { draw: kajtekNaRowerku, top: 1.2, hair: '#f2cd66', hair2: '#d6a840', helmet: '#e8475f', vents: '#ffd93d', shirt: '#3677df', stripe: '#ffffff', pants: '#2b3a5c', gloves: '#2b3a5c', frame: '#e8475f', outline: true },
