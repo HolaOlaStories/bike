@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rowerowa wyprawa Kajtka</title>
+<title>Rowerowa wyprawa Kaja</title>
 <link rel="icon" href="data:,">
 <link href="fonty/fonty.css" rel="stylesheet">
 <style>
@@ -120,11 +120,76 @@ details .grid2{margin-top:12px}
 .totals b{color:var(--ink);font-variant-numeric:tabular-nums}
 kbd{font-family:var(--font-body);font-weight:800;font-size:12.5px;background:#fff;border:2px solid #dcd7ca;border-bottom-width:3px;border-radius:6px;padding:0 6px;color:var(--ink)}
 .startrow{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.childrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.childrow input{flex:1 1 0;min-width:0;width:auto;font-family:var(--font-display);font-size:24px;letter-spacing:.06em;text-transform:uppercase;padding:6px 12px}
+.childrow input::placeholder{color:#c3bdae}
 @media (max-width:520px){.menu{padding:18px;gap:16px}.menu h1{font-size:32px}.grid2{grid-template-columns:1fr}.worlds{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (prefers-reduced-motion:reduce){.bump,.nudge.show,.word b.next,.word.done b{animation:none}.celebrate.show{animation:none;opacity:1}.bar i{transition:none}}
 </style>
+<style>
+/* zamek (zbuduj_strone.py): do wpisania hasla nic poza oknem hasla nie jest widoczne, a silnik sie nie wczytuje */
+body:not(.wolne)>:not(#zamek){display:none!important}
+#zamek{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:#0f2238}
+body.wolne #zamek{display:none}
+#zamek form{background:var(--card);border-radius:22px;padding:28px;width:min(440px,100%);display:flex;flex-direction:column;gap:12px;box-shadow:0 24px 70px rgba(6,16,36,.4)}
+#zamek h1{font-family:var(--font-display);font-weight:800;font-size:36px;line-height:1;margin:0}
+#zamek p{margin:0;color:var(--muted);font-size:16px;line-height:1.45}
+#zamek label{font-size:13px;font-weight:800;color:var(--muted)}
+#zamek input{font:inherit;font-size:20px;font-weight:700;padding:10px 12px;border-radius:10px;border:2px solid #dcd7ca;background:#fff;color:var(--ink);width:100%}
+#zamek button{align-self:flex-start;border:0;border-radius:14px;padding:13px 24px;font-family:var(--font-display);font-weight:800;font-size:22px;line-height:1;background:var(--berry);color:#fff;cursor:pointer;box-shadow:0 4px 0 #b72d43}
+#zamek input:focus-visible,#zamek button:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+#zamek .blad{color:var(--berry);font-weight:800}
+</style>
 </head>
 <body>
+<div id="zamek">
+  <form id="zamekForm" autocomplete="off" aria-labelledby="zamekTytul">
+    <h1 id="zamekTytul">Rowerowa wyprawa Kaja</h1>
+    <p>Gra jest jeszcze w przygotowaniu. Wpisz hasło, żeby zagrać.</p>
+    <label for="zamekHaslo">Hasło</label>
+    <input type="password" id="zamekHaslo" autocomplete="current-password" autofocus>
+    <button type="submit">Wejdź</button>
+    <p class="blad" id="zamekBlad" hidden>To nie jest dobre hasło. Spróbuj jeszcze raz.</p>
+  </form>
+</div>
+<script>
+(function () {
+  var KLUCZ = '9726de6b5cbada20b76026742a5c3d958a9f25e8a9de5c5d1e4e2b1a70c4659f', SOL = 'rowerowa-wyprawa-kaja', ITER = 150000;
+  var body = document.body, wpuszczony = false;
+  function wczytaj() {                                   /* silnik i start gry dopiero po hasle, po kolei */
+    var l = Array.prototype.slice.call(document.querySelectorAll('script[type="text/x-zamek"]')), i = 0;
+    (function dalej() {
+      if (i >= l.length) return;
+      var z = l[i++], s = document.createElement('script');
+      if (z.getAttribute('data-src')) { s.src = z.getAttribute('data-src'); s.onload = dalej; s.onerror = dalej; z.parentNode.insertBefore(s, z); }
+      else { s.textContent = z.textContent; z.parentNode.insertBefore(s, z); dalej(); }
+    })();
+  }
+  function wpusc() {
+    if (wpuszczony) return; wpuszczony = true;
+    body.classList.add('wolne');
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wczytaj); else wczytaj();
+  }
+  function norm(s) { return String(s).trim().toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').replace(/\u0142/g, 'l').replace(/\s+/g, ''); }
+  function klucz(h) {
+    var enc = new TextEncoder();
+    return crypto.subtle.importKey('raw', enc.encode(norm(h)), 'PBKDF2', false, ['deriveBits']).then(function (k) {
+      return crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(SOL), iterations: ITER }, k, 256);
+    }).then(function (b) { return Array.prototype.map.call(new Uint8Array(b), function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); });
+  }
+  try { if (localStorage.getItem('rowerek.wstep') === KLUCZ) { wpusc(); return; } } catch (e) {}
+  var form = document.getElementById('zamekForm'), pole = document.getElementById('zamekHaslo'), blad = document.getElementById('zamekBlad');
+  form.addEventListener('submit', function (e) {
+    e.preventDefault(); blad.hidden = true;
+    klucz(pole.value).then(function (k) { return k === KLUCZ; }, function () { return false; }).then(function (ok) {
+      if (!ok) { blad.hidden = false; pole.select(); return; }
+      try { localStorage.setItem('rowerek.wstep', KLUCZ); } catch (er) {}   /* na tym urzadzeniu bez hasla az do zmiany hasla */
+      wpusc();
+    });
+  });
+})();
+</script>
+
 <canvas id="world" aria-label="Trasa rowerowa"></canvas>
 <video id="vid" muted playsinline preload="auto"></video>
 <canvas id="fx" aria-hidden="true"></canvas>
@@ -145,9 +210,19 @@ kbd{font-family:var(--font-body);font-weight:800;font-size:12.5px;background:#ff
 
 <main class="menu" id="menu">
   <header>
-    <h1>Rowerowa wyprawa</h1>
+    <h1>Rowerowa wyprawa Kaja</h1>
     <p class="lede">Rowerek stoi na podstawce, czujnik Bluetooth liczy obroty, a trasa na telewizorze jedzie dokładnie tak szybko, jak kręcisz pedałami.</p>
   </header>
+
+  <section class="block" aria-labelledby="hChild">
+    <h2 id="hChild">Kto jedzie?</h2>
+    <label class="f" for="sChild">Imię z podziałem na sylaby. Zostaje tylko na tym urządzeniu.</label>
+    <div class="childrow">
+      <input type="text" id="sChild" maxlength="24" placeholder="ZO-SIA" autocomplete="off" spellcheck="false">
+      <button class="btn ghost" id="btnNextChild" type="button">Następne dziecko</button>
+    </div>
+    <p class="note" id="childNote"></p>
+  </section>
 
   <section class="block" aria-labelledby="hSensor">
     <h2 id="hSensor">1. Czujnik</h2>
@@ -204,7 +279,6 @@ kbd{font-family:var(--font-body);font-weight:800;font-size:12.5px;background:#ff
   <details>
     <summary>Ustawienia</summary>
     <div class="grid2">
-      <label class="f" for="sName">Imię rowerzysty<input type="text" id="sName" maxlength="20"></label>
       <label class="f" for="sCirc">Obwód koła (mm)<input type="number" id="sCirc" min="600" max="2400" step="5"></label>
       <label class="f" for="sRatio">Przełożenie (zębatka przód / tył)<input type="number" id="sRatio" min="0.8" max="4" step="0.05"></label>
       <label class="f" for="sMax">Maks. prędkość (km/h)<input type="number" id="sMax" min="10" max="60" step="1"></label>
@@ -221,7 +295,7 @@ kbd{font-family:var(--font-body);font-weight:800;font-size:12.5px;background:#ff
 </main>
 
 <script>window.ROWEREK_WEB = {"lazy": true, "auto": true, "thumbs": {"dzungla-2d5": "miniatury/dzungla-2d5.jpg?v=23002cd5", "wyspa-kajo-2d5": "miniatury/wyspa-kajo-2d5.jpg?v=34b4f1ca"}, "worlds": ["wyspa-kajo-2d5", "dzungla-2d5"]};</script>
-<script src="js/silnik.js?v=ce90deb5"></script>
-<script>Rowerek.start();</script>
+<script type="text/x-zamek" data-src="js/silnik.js?v=116e7077"></script>
+<script type="text/x-zamek">Rowerek.start();</script>
 </body>
 </html>
