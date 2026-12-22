@@ -49,6 +49,11 @@
      zrobiona z czarnego tla. Bez tych plikow zostaja smugi i piana rysowane w kodzie */
   for (let n = 0; n <= 3; n++) { GOTOWE['kurtyna_wody_' + n] = 'kurtyna_wody_' + n + '.webp'; GOTOWE['piana_' + n] = 'piana_' + n + '.webp'; }
   GOTOWE.piana_tafla = 'piana_tafla.webp';   // oczy_N_1 (powieki) niepotrzebne: w nocnym swietle ciemny luk nic nie dodaje
+  /* 15.12 wieczor: partia 9 (zwierzeta od Codexa, narzedzia/grafiki/obrobka_partia09.py): klatki chodu, biegu i skoku, zwierzeta w krzakach,
+     ptaki. Bez tych plikow zostaje to, co bylo */
+  for (const [k, n] of [['paw_idzie', 4], ['jelen_skok', 2], ['langur_biegnie', 4], ['gibon', 3], ['kur_bankiwa', 2], ['kura_bankiwa', 2], ['dzieciol', 2],
+                        ['dudek', 2], ['czapla_leci', 2], ['wezojad_leci', 2], ['luskowiec', 2], ['papuga_siedzi', 2]]) for (let q = 0; q < n; q++) GOTOWE[k + '_' + q] = k + '_' + q + '.webp';
+  for (const k of ['langur_skok', 'kurczak_bankiwa', 'czapla_stoi', 'nosorozec_stoi', 'nosorozec_je', 'tygrysiatko_zaglada', 'langur_zaglada', 'jelen_zaglada']) GOTOWE[k] = k + '.webp';
   const GESTOSC = 1;                                   // gestosc dzungli (27.11): 1 = jak teraz; gdyby gra zwalniala na laptopie, np. 0.7
   const WYSPA = '../wyspa-kajo-2d5/plany/';             // wspolne z wyspa: Kajtek, Kajo, Hugo, rybka
 
@@ -65,22 +70,24 @@
 
   /* ---------- pora dnia (26.11 Jakub): dzien -> zlota godzina -> czerwony zmierzch -> noc -> swit -> dzien ----------
      Liczona po przejechanej drodze, nie po metrze petli, wiec noc za kazdym okrazeniem wypada w innym miejscu trasy.
-     Rowerek.jump(1500) pokazuje noc, jump(1000) zlota godzine. DOBA = dlugosc calego cyklu w metrach.
+     Rowerek.jump(800) pokazuje noc, jump(330) zlota godzine. DOBA = dlugosc calego cyklu w metrach.
+     15.12 (Jakub: noc zapada za pozno, Kajtek ciagle pyta, kiedy bedzie noc): cykl 1700 m zamiast 3000 m; zachod od 200 m,
+     pelna noc od 620 m (ok. 3 min przy 12 km/h) do 1220 m, swit, dzien od 1560 m.
      Klatki: d = metr cyklu; nak = zaciemnienie [r, g, b, alfa]; gr = [srodek, brzeg] ekranu; niebo = [krycie zachodu, krycie nocy];
      cien = [x, z, alfa, r, g, b]; mgla = [r, g, b]; mg = mgielka nad horyzontem [r, g, b, alfa]; noc = swiatla (swietliki, rosliny, oczy,
      lampka); dz = dzien (motyle, ptaki); hz = [odleglosc w m, przy ktorej mgla jest najgestsza, najwieksza gestosc] (01.12: noca ciemna
      mgla zamyka swiat juz po kilkudziesieciu metrach, kolor mgly = kolor nieba nad horyzontem, wiec dalekie zdjecia nie odstaja od tla).
      Miedzy klatkami plynnie. */
-  const DOBA = 3000;
+  const DOBA = 1700;
   const DZIEN = { nak: [0, 0, 0, 0], gr: [1, 1], niebo: [0, 0], cien: [0.65, 0.45, 0.46, 26, 40, 14], mgla: [154, 174, 156], mg: [214, 224, 206, 0.66], noc: 0, dz: 1, hz: [230, 0.88] };
   const NOCK = { nak: [5, 9, 24, 0.86], gr: [0.86, 1], niebo: [1, 1], cien: [0.65, 0.45, 0, 8, 10, 30], mgla: [12, 25, 36], mg: [18, 32, 46, 0.5], noc: 1, dz: 0, hz: [110, 0.97] };
   const KLATKI = [
-    Object.assign({ d: 0 }, DZIEN), Object.assign({ d: 750 }, DZIEN),
-    { d: 950, nak: [150, 72, 12, 0.24], gr: [1, 1], niebo: [1, 0], cien: [1.5, 0.8, 0.5, 66, 34, 12], mgla: [214, 176, 132], mg: [250, 206, 150, 0.6], noc: 0, dz: 0.6, hz: [230, 0.88] },        // zlota godzina
-    { d: 1150, nak: [100, 22, 40, 0.45], gr: [0.96, 1], niebo: [1, 0.35], cien: [1.9, 1.0, 0.26, 60, 20, 30], mgla: [104, 66, 70], mg: [170, 104, 100, 0.5], noc: 0.35, dz: 0.2, hz: [150, 0.92] },   // czerwony zmierzch
-    Object.assign({ d: 1350 }, NOCK), Object.assign({ d: 2350 }, NOCK),
-    { d: 2650, nak: [70, 50, 90, 0.32], gr: [1, 1], niebo: [0.7, 0], cien: [1.2, 0.8, 0.32, 50, 40, 70], mgla: [200, 186, 196], mg: [225, 200, 215, 0.6], noc: 0.15, dz: 0.5, hz: [200, 0.9] },     // swit
-    Object.assign({ d: 2850 }, DZIEN), Object.assign({ d: DOBA }, DZIEN)
+    Object.assign({ d: 0 }, DZIEN), Object.assign({ d: 200 }, DZIEN),
+    { d: 340, nak: [150, 72, 12, 0.24], gr: [1, 1], niebo: [1, 0], cien: [1.5, 0.8, 0.5, 66, 34, 12], mgla: [214, 176, 132], mg: [250, 206, 150, 0.6], noc: 0, dz: 0.6, hz: [230, 0.88] },        // zlota godzina
+    { d: 480, nak: [100, 22, 40, 0.45], gr: [0.96, 1], niebo: [1, 0.35], cien: [1.9, 1.0, 0.26, 60, 20, 30], mgla: [104, 66, 70], mg: [170, 104, 100, 0.5], noc: 0.35, dz: 0.2, hz: [150, 0.92] },   // czerwony zmierzch
+    Object.assign({ d: 620 }, NOCK), Object.assign({ d: 1220 }, NOCK),
+    { d: 1420, nak: [70, 50, 90, 0.32], gr: [1, 1], niebo: [0.7, 0], cien: [1.2, 0.8, 0.32, 50, 40, 70], mgla: [200, 186, 196], mg: [225, 200, 215, 0.6], noc: 0.15, dz: 0.5, hz: [200, 0.9] },     // swit
+    Object.assign({ d: 1560 }, DZIEN), Object.assign({ d: DOBA }, DZIEN)
   ];
   const mieszaj = (a, b, t) => Array.isArray(a) ? a.map((x, k) => x + (b[k] - x) * t) : a + (b - a) * t;
   const SW = { z: NaN, noc: 0, dz: 1 };                 // swiatlo biezacej klatki
@@ -334,6 +341,120 @@
     return true;
   }
   const nocne = () => clamp((SW.noc - 0.3) / 0.35, 0, 1);  // sowa, lori, cywetka wychodza, gdy robi sie ciemno; jezozwierz juz o zmierzchu
+  /* 15.12 (Jakub: dzieci wola plansze, na ktorych jest wiecej zwierzat): zwierzeta przechodza przez sciezke co 70-130 m
+     (losowo, z gotowych rysunkow): paw idzie, jelen przeskakuje, makak i cywetka (noca) przebiegaja, papugi i dzioborozec przelatuja nisko */
+  function przelotNowy(c, sp, time, T, f, u) {
+    const k = sp.k;
+    if (przelot9(c, sp, time, T, f, u)) return true;      // partia 9: klatki ruchu i nowe zwierzeta
+    if (k === 'paw' || k === 'jelen' || k === 'langurBieg') {
+      const key = k === 'paw' ? 'paw' : k === 'jelen' ? (sp.v ? 'jelen_2' : 'jelen_1') : 'langur', im = R.img(T, key); if (!im) return true;
+      const h = wys(im, key), w = h * im.width / im.height;
+      const skok = k === 'jelen' ? Math.abs(Math.sin(Math.PI * u * 4)) * 0.55 : k === 'langurBieg' ? Math.abs(Math.sin(time * 9)) * 0.12 : Math.abs(Math.sin(time * 4.5)) * 0.025;
+      stopa(c, w * 0.25, 0.18 * (1 - skok));
+      c.translate(0, -skok); if (k === 'jelen') c.rotate(f * Math.cos(Math.PI * u * 4) * 0.12 * Math.sign(Math.sin(Math.PI * u * 4)));
+      postac(c, im, w, h, im.__zast ? 0.5 : OX_POST[key] || 0.5, f, 0.01);
+      return true;
+    }
+    if (k === 'makak' || k === 'cywetka') {
+      const key = k === 'makak' ? 'makak_lwi' : 'cywetka';
+      c.translate(0, -Math.abs(Math.sin(time * (k === 'makak' ? 8 : 10))) * 0.06);
+      rys7(c, T, key, sp, { st: 0.3, face: f });
+      return true;
+    }
+    if (k === 'papugi' || k === 'dziobo') {
+      const fr = k === 'papugi' ? ['papuga_leci_0', 'papuga_leci_1', 'papuga_leci_2', 'papuga_leci_1'] : ['dziobo_leci_0', 'dziobo_leci_1'];
+      const n = k === 'papugi' ? 3 : 1, hgt = k === 'papugi' ? 0.42 : H7.dziobo_leci_0 || 1.1;
+      for (let j = 0; j < n; j++) {
+        const im = R.img(T, fr[Math.floor(time * (k === 'papugi' ? 12 : 4) + j * 1.7) % fr.length]); if (!im) return true;
+        const h = hgt, w = h * im.width / im.height;
+        c.save(); c.translate(-f * j * 0.9, -(sp.y + j * 0.35 + Math.sin(Math.PI * u) * 0.5 + Math.sin(time * 3 + j) * 0.08));
+        if ((k === 'papugi') === (f < 0)) c.scale(-1, 1);       // papugi patrza w prawo, dzioborozec w lewo
+        c.drawImage(im, -w / 2, -h / 2, w, h); c.restore();
+      }
+      return true;
+    }
+    return false;
+  }
+  /* 15.12 wieczor, partia 9 (partia09_meta.json): H9 = wysokosc pliku w metrach (klatki jednego ruchu maja wspolny kadr), OX9 = gdzie
+     w szerokosci stoja stopy. Skala wg zamowienia: paw 1,1 m, jelen jak jelen_1, langur 0,75 m, gibon 0,9 m, kur 0,7 m, kura 0,55 m;
+     male ptaki i pisklak troche wieksze, zeby ich nie zgubic w zieleni */
+  const H9 = { paw_idzie: 1.149, jelen_skok: 1.504, langur_biegnie: 0.971, langur_skok: 0.577, gibon: 1.254, kur_bankiwa: 0.831, kura_bankiwa: 0.649,
+    kurczak_bankiwa: 0.328, dzieciol: 0.469, dudek: 0.482, czapla_stoi: 0.97, czapla_leci: 0.904, wezojad_leci: 0.393, nosorozec_stoi: 1.991,
+    nosorozec_je: 1.628, luskowiec: 0.369, tygrysiatko_zaglada: 0.543, langur_zaglada: 0.51, jelen_zaglada: 0.869, papuga_siedzi: 0.32 };
+  const OX9 = { paw_idzie: 0.314, jelen_skok: 0.62, langur_biegnie: 0.55, kur_bankiwa: 0.443, kura_bankiwa: 0.497, kurczak_bankiwa: 0.63, dudek: 0.632,
+    czapla_stoi: 0.584, nosorozec_stoi: 0.585, nosorozec_je: 0.449, luskowiec: 0.333, tygrysiatko_zaglada: 0.48, langur_zaglada: 0.553,
+    jelen_zaglada: 0.533, papuga_siedzi: 0.299 };
+  const GIBON_HX = 0.627, DZIECIOL9 = [0.99, 0.68];        // gibon: dlon u gory (ulamek szerokosci); dzieciol: pazury przy prawej krawedzi (x, y)
+  const k9 = (T, s, n) => R.img(T, n == null ? s : s + '_' + n);
+  /* klatka n zestawu s, stopy w (0, 0); rysunki patrza w LEWO, f 1 odwraca w prawo; o.st = polowa plamy cienia (0 = bez), o.ox inny punkt stop */
+  function rys9(c, T, s, n, f, o) {
+    const im = k9(T, s, n); if (!im || im.__zast) return false;
+    const h = H9[s], w = h * im.width / im.height;
+    if (!o || o.st !== 0) stopa(c, w * ((o && o.st) || 0.25));
+    const ox = o && o.ox != null ? o.ox : OX9[s] == null ? 0.5 : OX9[s], sink = (o && o.sink) || 0.01;
+    if (o && o.cien === false) { c.save(); if (f > 0) c.scale(-1, 1); c.drawImage(im, -w * ox, -h * (1 - sink), w, h); c.restore(); }
+    else postac(c, im, w, h, ox, f, sink);
+    return true;
+  }
+  /* przejscia przez sciezke z partii 9: paw idzie (4 klatki), jelen skacze susami, langur biegnie, kury z kurczakiem, dudek staje i rozklada czub,
+     luskowiec (noca), langur przeskakuje nad sciezka, gibon przechodzi gora na rekach. false: brak pliku albo inne zwierze */
+  function przelot9(c, sp, time, T, f, u) {
+    const k = sp.k;
+    if (k === 'paw' && k9(T, 'paw_idzie', 0)) {
+      c.translate(0, -Math.abs(Math.sin(time * 6.8 * Math.PI / 2 + sp.c * 3)) * 0.012);
+      return rys9(c, T, 'paw_idzie', Math.floor(time * 6.8 + sp.c * 4) % 4, f, { st: 0.22 });
+    }
+    if (k === 'jelen' && k9(T, 'jelen_skok', 0)) {        // 4 susy: odbicie z tylnych nog (klatka 0), lot z podkulonymi nogami (klatka 1)
+      const p = (u * 4) % 1, lot = p > 0.2, q = lot ? (p - 0.2) / 0.8 : 0, s = Math.sin(Math.PI * q);
+      stopa(c, 0.42, 0.18 * (1 - s));
+      c.translate(0, -s * 0.6); c.rotate(lot ? -f * Math.cos(Math.PI * q) * 0.1 : -f * 0.05);
+      return rys9(c, T, 'jelen_skok', lot ? 1 : 0, f, { st: 0 });
+    }
+    if (k === 'langurBieg' && k9(T, 'langur_biegnie', 0)) {
+      c.translate(0, -Math.abs(Math.sin(time * 11 * Math.PI / 4)) * 0.03);
+      return rys9(c, T, 'langur_biegnie', Math.floor(time * 11 + sp.c * 4) % 4, f, { st: 0.25 });
+    }
+    if (k === 'kury') {                                    // kur prowadzi, za nim kura, czasem za kura kurczak
+      if (!k9(T, 'kur_bankiwa', 0)) return false;
+      const n = Math.floor(time * 9 + sp.c * 3) % 2, grp = [['kur_bankiwa', 0], ['kura_bankiwa', 1.0]];
+      if (sp.v && k9(T, 'kurczak_bankiwa')) grp.push(['kurczak_bankiwa', 1.75]);
+      for (let j = grp.length - 1; j >= 0; j--) {
+        const [s, d] = grp[j]; c.save(); c.translate(-f * d, -Math.abs(Math.sin(time * 14 + j * 1.3)) * 0.02);
+        rys9(c, T, s, s === 'kurczak_bankiwa' ? null : (n + j) % 2, f, { st: 0.3 }); c.restore();
+      }
+      return true;
+    }
+    if (k === 'dudek') {                                   // drobi przez sciezke, w polowie staje i rozklada czub w wachlarz
+      if (!k9(T, 'dudek', 0)) return false;
+      const q = u < 0.42 ? u / 0.42 * 0.5 : u < 0.64 ? 0.5 : 0.5 + (u - 0.64) / 0.36 * 0.5, stoi = u >= 0.42 && u < 0.64;
+      c.translate((q - u) * (sp.do - sp.od), stoi ? 0 : -Math.abs(Math.sin(time * 16)) * 0.03);
+      return rys9(c, T, 'dudek', stoi && u > 0.45 && u < 0.61 ? 1 : 0, f, { st: 0.3 });
+    }
+    if (k === 'luskowiec') {                               // noca, powoli, 2 klatki chodu
+      if (!k9(T, 'luskowiec', 0)) return false;
+      c.translate(0, -Math.abs(Math.sin(time * 5.5)) * 0.008);
+      return rys9(c, T, 'luskowiec', Math.floor(time * 3.6 + sp.c * 2) % 2, f, { st: 0.35 });
+    }
+    if (k === 'langurSkok') {                              // przeskakuje nad sciezka z drzewa na drzewo, ok. 4-5 m nad ziemia
+      const im = k9(T, 'langur_skok'); if (!im) return false;
+      const h = H9.langur_skok, w = h * im.width / im.height, s = Math.sin(Math.PI * u);
+      c.translate(0, -(sp.y + s * 1.3)); c.rotate(-f * Math.cos(Math.PI * u) * 0.3);
+      if (f > 0) c.scale(-1, 1); c.drawImage(im, -w / 2, -h / 2, w, h);
+      return true;
+    }
+    if (k === 'gibon') {                                   // gibon hulok idzie gora na rekach: chwyta kolejne liany, cialo kolysze sie pod reka
+      const d = 1.7, L = Math.abs(sp.do - sp.od), n = Math.max(1, Math.round(L / d)), x = u * n, kk = Math.floor(x), ph = x - kk;
+      const im = k9(T, 'gibon', ph < 0.33 ? 0 : ph < 0.66 ? 1 : 2); if (!im) return false;
+      const h = H9.gibon, w = h * im.width / im.height, gx = f * (0.5 - ph) * (L / n), gy = -sp.y, top = -sp.y - 4.5;
+      c.strokeStyle = '#5b4a2e'; c.lineWidth = 0.04; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(gx - f * 0.3, top); c.quadraticCurveTo(gx - f * 0.15, (top + gy) / 2, gx, gy); c.stroke();
+      c.fillStyle = '#3f6a2a'; for (let j = 0; j < 6; j++) g.ell(c, gx + Math.cos(j * 1.1) * 0.45, top + Math.sin(j * 1.9) * 0.16, 0.3, 0.13);
+      c.save(); c.translate(gx, gy); c.rotate(f * (0.5 - ph) * 0.9); if (f > 0) c.scale(-1, 1);
+      c.drawImage(im, -w * GIBON_HX, -0.03, w, h); c.restore();
+      return true;
+    }
+    return false;
+  }
 
   /* ---------- zdarzenia: pyton i trabienie stada ---------- */
   const PY = { faza: 'wisi', t0: 0, zAbs: PYTON_Z };   // wisi -> spada -> plask -> ucieka -> nie ma (wraca w nastepnej petli)
@@ -456,6 +577,13 @@
       const h = im.__zast ? (sp.h || 8) : 8.6, w = h * im.width / im.height, x0 = -w * 0.25;   // zdjecie: wierzch galezi na 52% wysokosci = 4,5 m
       R.shadow(c, im, x0, -h, w, h, false, 0.7);
       c.drawImage(im, x0, -h, w, h);
+      /* partia 9: dzieciol na pniu od strony sciezki (prawy brzeg pnia 0,3 m od osi), pazury 3,9 m nad ziemia, pod konarem: z lewej
+         zaslanialy go bambusy. Rysunek patrzy w prawo (do pnia), tu odbity. Stuka seriami co 3 s */
+      const dzc = k9(T, 'dzieciol', 0);
+      if (dzc && !im.__zast) {
+        const n = (time % 3.2) < 0.7 ? Math.floor(time * 12) % 2 : 0, fr = k9(T, 'dzieciol', n) || dzc, hz = H9.dzieciol, wz = hz * fr.width / fr.height;
+        c.save(); c.translate(0.28, -3.9); c.scale(-1, 1); c.drawImage(fr, -wz * DZIECIOL9[0], -hz * DZIECIOL9[1], wz, hz); c.restore();
+      }
       /* partia 7: na koncu galezi siedzi dzioborozec (5,4 m od pnia, wierzch galezi 4,49 m) i patrzy na pytona; gdy pyton spada, odlatuje */
       const ds = R.img(T, 'dziobo_siedzi'); if (!ds || im.__zast) return;
       const X = 5.4, Yg = -4.49;
@@ -488,8 +616,10 @@
     edKajo(c, sp, time, T) {                            // Ed z Kajo na glowie (odcinek: "Climb on")
       sprites.slon(c, Object.assign({}, sp, { k: 'ed' }), time, T);
       const im = R.img(T, Math.floor(time * 1.6) % 3 === 0 ? 'kajo_macha' : 'kajo_przod'); if (!im) return;
-      const f = sp.face || 1, hk = 0.62, wk = hk * im.width / im.height, x = f * 1.1, y = -3.22;
-      c.save(); c.translate(x, y + Math.sin(time * 1.8) * 0.02); c.rotate(Math.sin(time * 1.3) * 0.05); c.drawImage(im, -wk / 2, -hk, wk, hk); c.restore();
+      /* 15.12 (Jakub: Kajo nie dotyka Eda): czubek glowy Eda pod Kajo jest na 3,08-3,15 m we wszystkich pozach, wiec stopy na 3,09 m
+         (lekko w konturze glowy); kolysanie tylko w dol, zeby nigdy nie wisial w powietrzu */
+      const f = sp.face || 1, hk = 0.62, wk = hk * im.width / im.height, x = f * 1.1, y = -3.09;
+      c.save(); c.translate(x, y + Math.abs(Math.sin(time * 1.8)) * 0.012); c.rotate(Math.sin(time * 1.3) * 0.04); c.drawImage(im, -wk / 2, -hk, wk, hk); c.restore();
     },
     /* malpy: langur siedzi przy sciezce albo buja sie na lianie; brazowy makak buja sie przy stadzie (to nie Tadzik: Tadzik jest malym sloniem) */
     langur(c, sp, time, T) {
@@ -556,6 +686,48 @@
       if (Math.cos(ph) > 0) c.scale(-1, 1);             // plynie w prawo
       c.drawImage(im, -w * 0.5, -h * 0.92, w, h);
     },
+    /* ---------- 15.12 wieczor, partia 9: zwierzeta w stalych miejscach (rysunki patrza w LEWO) ---------- */
+    /* tygrysiatko, langur albo jelen wyglada zza krzaka przy sciezce: glowa wysuwa sie powoli, chwile patrzy, chowa sie. Krzak przed glowa */
+    zaglada(c, sp, time, T) {
+      const Z9 = 1.25, s = sp.k + '_zaglada', im = k9(T, s), bh = (sp.k === 'jelen' ? 1.35 : 1.0) * Z9;   // Z9: troche wieksze niz w zamowieniu, zeby je bylo widac z daleka
+      if (im && !im.__zast) {
+        const P = 9, t = (time + sp.c * 40) % P, v = sm(0.3, 1.4, t) * (1 - sm(5.6, 6.6, t)), h = H9[s] * Z9, w = h * im.width / im.height;
+        c.save(); c.translate(sp.dx || 0, -bh * (0.45 + 0.37 * v)); c.rotate(Math.sin(time * 0.9 + sp.c * 7) * 0.05 * v);
+        if ((sp.face || 1) > 0) c.scale(-1, 1); c.drawImage(im, -w * OX9[s], -h, w, h); c.restore();
+      }
+      if (!sp._k) sp._k = { t: 'krzak', h: bh, v: sp.v || 0, face: sp.face, shadow: sp.shadow };
+      sprites.krzak(c, sp._k, time, T);
+    },
+    /* dwie aleksandretty na wierzchu krzaka przy sciezce: siedza, co chwile ktoras przechyla glowe */
+    naKrzaku(c, sp, time, T) {
+      const bh = 1.15;
+      if (!sp._k) sp._k = { t: 'krzak', h: bh, v: sp.v || 0, face: sp.face, shadow: sp.shadow };
+      sprites.krzak(c, sp._k, time, T);
+      for (let j = 0; j < 2; j++) {
+        const n = Math.sin(time * 0.7 + sp.c * 9 + j * 2.3) > 0.4 ? 1 : 0, f = j ? -(sp.face || 1) : (sp.face || 1);
+        c.save(); c.translate((j - 0.5) * 0.7, -bh * (0.9 - j * 0.05)); c.scale(1.5, 1.5);    // 1,5 raza: inaczej ginie w lisciach
+        rys9(c, T, 'papuga_siedzi', n, f, { st: 0, sink: 0.04, cien: false }); c.restore();
+      }
+    },
+    /* czapla biala stoi na jednej nodze przy brzegu; co jakis czas odlatuje nad wode i wraca */
+    czapla(c, sp, time, T) {
+      const P = 26, t = (time + sp.c * 60) % P;
+      if (t < 5.2 && k9(T, 'czapla_leci', 0)) {
+        const u = t / 5.2, s = Math.sin(Math.PI * u), tam = u < 0.5, im = k9(T, 'czapla_leci', Math.floor(time * 3.2) % 2);
+        const h = H9.czapla_leci, w = h * im.width / im.height;   // jezioro jest po prawej stronie sciezki: leci w prawo i wraca
+        c.save(); c.translate(s * 7, -(0.6 + s * 2.2)); if (tam) c.scale(-1, 1); c.drawImage(im, -w / 2, -h / 2, w, h); c.restore();
+        return;
+      }
+      c.rotate(Math.sin(time * 0.5 + sp.c * 9) * 0.015);
+      rys9(c, T, 'czapla_stoi', null, sp.face || 1, { st: 0.25 });
+    },
+    /* nosorozec indyjski na brzegu jeziora: na zmiane stoi z glowa w gorze i skubie trawe (jak gaur) */
+    nosorozec(c, sp, time, T) {
+      const je = ((time + sp.c * 37) / 13) % 1 < 0.5;
+      plama(c, 0.95, 0.7, 0.4);
+      c.translate(0, -Math.abs(Math.sin(time * 0.6 + sp.c * 12)) * 0.008);
+      rys9(c, T, je ? 'nosorozec_je' : 'nosorozec_stoi', null, sp.face || 1, { st: 0 });
+    },
     /* sowa, lori albo zimorodek na glazie (sp.v 0: skala_1, 1: skala_3); sowa i lori tylko po zmroku. Zimorodek co jakis czas
        zrywa sie, zatacza luk nad woda i wraca na kamien */
     naSkale(c, sp, time, T) {
@@ -614,6 +786,7 @@
     przelot(c, sp, time, T) {
       const f = sp.do > sp.od ? 1 : -1, u = sp.u || 0, ga = c.globalAlpha;
       c.globalAlpha = ga * sm(0, 0.12, u) * (1 - sm(0.88, 1, u));
+      if (przelotNowy(c, sp, time, T, f, u)) { c.globalAlpha = ga; return; }   // 15.12: wiecej zwierzat przechodzi przez sciezke
       if (sp.k === 'mangusta') { c.translate(0, -Math.abs(Math.sin(time * 14)) * 0.03); rys7(c, T, 'mangusta_' + (Math.floor(time * 9) % 2), sp, { st: 0.3, face: f }); }
       else {
         const k = sp.k === 'wiewiorka' ? 'wiewiorka_skacze' : 'zimorodek_leci', im = R.img(T, k);
@@ -1013,7 +1186,17 @@
     [1246, 'wydra', (sh) => sh + 3.5, { k: 'plywa', h: 0.4, w: 10 }], [1270, 'krokodyl', (sh) => sh + 4.5, { k: 'oczy', face: -1, h: 0.35, w: 8 }],
     [1549, 'zaba', 1.2, { h: 0.3 }], [1588, 'zaba', -1.2, { h: 0.3 }]
   ];
-  const BRZEG7 = [1185, 1216];
+  /* 15.12 wieczor, partia 9: zwierzeta wygladajace zza krzakow przy sciezce, aleksandretty na krzaku, czaple i nosorozec na brzegu jeziora */
+  const ZWIERZETA9 = [
+    [168, 'zaglada', RW + 1.1, { k: 'jelen', face: -1, v: 1 }], [238, 'zaglada', -(RW + 1.0), { k: 'langur', face: 1, v: 0 }],
+    [270, 'naKrzaku', RW + 1.2, { face: -1, v: 2 }], [352, 'zaglada', RW + 1.0, { k: 'tygrysiatko', face: -1, v: 2 }],
+    [1236, 'czapla', (sh) => sh - 0.5, { face: -1, w: 12 }], [1318, 'czapla', (sh) => sh - 0.4, { face: 1, w: 12 }],
+    [1342, 'nosorozec', (sh) => Math.max(RW + 3.5, sh - 3.2), { face: -1, w: 15 }],
+    [1612, 'zaglada', RW + 1.0, { k: 'langur', face: -1, v: 1 }], [1680, 'naKrzaku', -(RW + 1.2), { face: 1, v: 0 }],
+    [1745, 'zaglada', -(RW + 1.1), { k: 'jelen', face: 1, v: 2 }]
+  ];
+  ZWIERZETA7.push(...ZWIERZETA9);
+  const BRZEG7 = [1185, 1216, 1236, 1318, 1342];
   /* przed kazdym zwierzeciem (patrzac od Kajtka) po jego stronie nie rosna wyzsze rosliny z blizszych pasow, inaczej je zaslaniaja:
      [metr, strona, do ktorego pasa, ile metrow przed]; zwierzeta na brzegu jeziora (funkcja brzegu) stoja ok. 7-9 m od osi */
   const OKNA7 = ZWIERZETA7.map((a) => { const off = typeof a[2] === 'function' ? 9 : a[2], d = Math.abs(off); return [a[0], off < 0 ? -1 : 1, d > 4.2 ? 2 : 1, d > 7 ? 18 : d > 4.2 ? 14 : 11]; });
@@ -1183,16 +1366,17 @@
     const woda = (off) => off > 0 && off > sh - 1.5, pod = zl > Z.kurtyna[0] - 8 && zl < Z.kurtyna[1] + 3;
     if (!pod && !inZ(zl, 'plaza') && !(zl > 568 && zl < 630)) {
       const side = rnd(i, 501) < 0.5 ? -1 : 1;
-      if ((inZ(zl, 'sciezka') || inZ(zl, 'bambusy') || inZ(zl, 'powrot') || inZ(zl, 'slonie')) && rnd(i, 502) < 0.012) {
+      /* 15.12: wiecej zwierzat (Jakub): langury, malpy na lianach, pawie i jelenie gesciej i w wiekszej czesci trasy */
+      if ((inZ(zl, 'sciezka') || inZ(zl, 'bambusy') || inZ(zl, 'powrot') || inZ(zl, 'slonie') || inZ(zl, 'wodospad')) && rnd(i, 502) < 0.02) {
         const off = side * (RW + 0.9 + rnd(i, 503) * 2.2); if (!woda(off)) out.push({ t: 'langur', off, face: -side, c: rnd(i, 504), w: 8 });
       }
-      if ((inZ(zl, 'sciezka') || inZ(zl, 'bambusy') || inZ(zl, 'powrot')) && rnd(i, 505) < 0.006) {
+      if ((inZ(zl, 'sciezka') || inZ(zl, 'bambusy') || inZ(zl, 'powrot') || inZ(zl, 'wodospad')) && rnd(i, 505) < 0.012) {
         const off = side * (RW + 1.0 + rnd(i, 506) * 1.5); if (!woda(off)) out.push({ t: 'malpaHusta', off, face: -side, c: rnd(i, 507), w: 15 });
       }
-      if ((zl < 160 || inZ(zl, 'powrot') || inZ(zl, 'wodospad')) && rnd(i, 508) < 0.009) {
+      if ((zl < 160 || inZ(zl, 'sciezka') || inZ(zl, 'powrot') || inZ(zl, 'wodospad')) && rnd(i, 508) < 0.012) {
         const off = side * (RW + 1.2 + rnd(i, 509) * 4); if (!woda(off)) out.push({ t: 'paw', off, face: -side, c: rnd(i, 510), w: 10 });
       }
-      if ((inZ(zl, 'powrot') || (inZ(zl, 'wodospad') && side < 0)) && rnd(i, 511) < 0.01) {
+      if ((inZ(zl, 'powrot') || inZ(zl, 'sciezka') || (inZ(zl, 'wodospad') && side < 0)) && rnd(i, 511) < 0.012) {
         const n = 1 + Math.floor(rnd(i, 512) * 3), base = side * (RW + 5 + rnd(i, 513) * 7);
         for (let q = 0; q < n; q++) { const off = base + side * q * 1.6; if (!woda(off)) out.push({ t: 'jelen', off, v: q ? 1 : 0, face: rnd(i, 514 + q) < 0.5 ? -1 : 1, c: rnd(i, 517 + q), w: 15 }); }
       }
@@ -1234,6 +1418,42 @@
                    ['mangusta', 1522, 4.5, -4.5, 0, 2.4], ['wiewiorka', 1592, 5.5, -5, 5.0, 1.5]]
     .map((p) => ({ t: 'przelot', k: p[0], zl: p[1], od: p[2], do: p[3], y: p[4], czas: p[5], z: 0, off: p[2], u: 0, t0: -99, stan: 0, h: p[4] + 1.5, w: 6 }));
   R._przelot = PRZELOT;                                 // podglad w konsoli: Rowerek._przelot
+  /* 15.12: losowe przejscia przez sciezke (przelotNowy); nie w czasie liczenia, zeby nie mylily dziecku liczby */
+  const LOS = { next: 90, p: null };
+  R._los = LOS;
+  const LOS_RODZ = {                                    // [od, do bokiem w m, wysokosc lotu, czas w s]
+    paw: [4.5, 3.8, 0, 7], jelen: [5.5, 5.5, 0, 3.6], langurBieg: [4.5, 4.5, 0, 2.8], makak: [4.5, 4.5, 0, 2.8], cywetka: [4.5, 4.5, 0, 3.6],
+    papugi: [8, 8, 2.4, 2.6], dziobo: [9, 9, 3.0, 3.4], mangusta: [4.5, 4.5, 0, 2.2], wiewiorka: [5, 5, 5.1, 1.5],
+    /* partia 9 */
+    kury: [5, 5.5, 0, 3.4], dudek: [4.2, 4.2, 0, 6.5], luskowiec: [4.5, 4.5, 0, 7], langurSkok: [5.5, 5.5, 3.2, 1.7], gibon: [5.5, 5.5, 3.9, 6]
+  };
+  function przejscia(st, zl, L) {
+    const lz = R._lz;
+    if (LOS.next > st.z + 400 || LOS.next < st.z - 400) LOS.next = st.z + 12;   // skok po trasie
+    if (LOS.p) {
+      const p = LOS.p, u = (st.time - p.t0) / p.czas;
+      if (u > 1 || p.z < st.z - 2) { LOS.p = null; LOS.next = st.z + 70 + Math.random() * 60; }
+      else { p.u = u; p.off = p.od + (p.do - p.od) * u; dyn.push(p); }
+      return;
+    }
+    if (st.z < LOS.next || st.dt <= 0 || !SWIAT || (lz && lz.ev)) return;
+    const v = clamp(st.speed || 0, 0, 8), zt = st.z + 5 + v * 3, ztw = wrap(zt), sh = Math.min(shore(zt), shore(zt + 15));
+    if (ztw > Z.kurtyna[0] - 30 && ztw < Z.kurtyna[1] + 6) { LOS.next = st.z + 20; return; }
+    const ziemia = sh > 9 && !inZ(ztw, 'plaza') && !inZ(wrap(zt + 15), 'plaza');
+    let lista;
+    if (L.noc > 0.55) lista = ziemia ? ['cywetka', 'luskowiec'] : [];
+    else if (L.dz < 0.4) lista = ziemia ? ['jelen', 'makak', 'paw', 'kury'] : [];
+    else lista = ziemia ? ['paw', 'jelen', 'langurBieg', 'makak', 'mangusta', 'wiewiorka', 'paw', 'jelen', 'papugi', 'dziobo', 'kury', 'kury', 'dudek', 'langurSkok', 'gibon'] : ['papugi', 'dziobo'];
+    lista = lista.filter((k) => R.img(SWIAT, { paw: 'paw', jelen: 'jelen_1', langurBieg: 'langur', makak: 'makak_lwi', cywetka: 'cywetka', papugi: 'papuga_leci_0', dziobo: 'dziobo_leci_0', mangusta: 'mangusta_0', wiewiorka: 'wiewiorka_skacze',
+      kury: 'kur_bankiwa_0', dudek: 'dudek_0', luskowiec: 'luskowiec_0', langurSkok: 'langur_skok', gibon: 'gibon_0' }[k]));
+    if (!lista.length) { LOS.next = st.z + 40; return; }
+    const k = (R._losTyp && lista.includes(R._losTyp)) ? R._losTyp : lista[Math.floor(Math.random() * lista.length)], r = LOS_RODZ[k], dir = Math.random() < 0.5 ? 1 : -1;   // R._losTyp: rodzaj na sile, do testow
+    const od = -dir * r[0], dd = dir * r[1], czas = r[3] * (0.9 + Math.random() * 0.15);
+    /* blisko: srodek sciezki mija, gdy Kajtek jest kilka metrow przed nim, a schodzi ze sciezki, zanim Kajtek dojedzie */
+    const z = st.z + 4 + Math.random() * 2 + v * czas * 0.75;
+    if (!r[2] && R.polana) R.polana({ z0: z - 2.5, z1: z + 1, a: 0.9, b: 2.8 });   // drobne rosliny przy samej sciezce nie zaslaniaja przejscia
+    LOS.p = { t: 'przelot', k, z, od, do: dd, y: r[2], czas, off: od, u: 0, t0: st.time, h: r[2] + (k === 'gibon' ? 5 : 1.5), w: 9, v: Math.random() < 0.4 ? 1 : 0, c: Math.random() };
+  }
   const wazki = Array.from({ length: 3 }, (_, k) => ({ t: 'wazka', z: -999, off: 0, y: 0.8, c: k * 0.31 + 0.1, h: 1.3, w: 2 }));
   const dyn = [];
   const OVL = { color: 'rgba(235,246,250,0)', vy: 0.75, vx: -0.04, size: 0.75 };    // mgielka wodna przy wodospadzie
@@ -1270,6 +1490,7 @@
       if (p.stan === 1) { const u = (st.time - p.t0) / p.czas; if (u > 1) p.stan = 2; else { p.u = u; p.off = p.od + (p.do - p.od) * u; dyn.push(p); } }
       if (p.stan === 2 && d > 100 && d < LOOP - 40) p.stan = 0;
     }
+    przejscia(st, zl, L);
     /* partia 7: trzy wazki nad woda przy brzegu jeziora i plazy (w dzien) */
     const przyWodzie = shore(st.z + 25) < 40 && L.dz > 0.15 && SWIAT && R.img(SWIAT, 'wazka_0');
     if (przyWodzie) for (const m of wazki) {
@@ -1349,23 +1570,41 @@
   }
   /* papugi aleksandretty i para dzioborozcow na niebie (w dzien) */
   function ptaki(c, v, e) {
-    if (SW.dz < 0.03) return;
-    c.globalAlpha = SW.dz;
+    /* 15.12 (Jakub: ptaki o zachodzie dziwnie polprzezroczyste; wiecej ptakow): ptaki zawsze pelne; o zachodzie leci ich mniej,
+       w nocy zadne. Dwa stada papug (w prawo i wyzej w lewo) i para dzioborozcow czesciej. */
+    if (SW.dz < 0.15) return;
+    const ile = clamp((SW.dz - 0.15) / 0.55, 0, 1);
+    c.globalAlpha = 1;
     /* partia 7: rysunki od Codexa; papugi (3 klatki skrzydel) leca w prawo, wiec rysunek odbity; dzioborozce (2 klatki) leca w lewo */
     const P0 = SWIAT && R.img(SWIAT, 'papuga_leci_0'), D0 = SWIAT && R.img(SWIAT, 'dziobo_leci_0');
     if (P0 && D0) {
-      for (let k = 0; k < 9; k++) {
+      const n1 = Math.round(9 * ile), n2 = Math.round(6 * ile);
+      for (let k = 0; k < n1; k++) {
         const x = e.px(0.1 + e.time * 0.022 + (k % 3) * 0.012 + Math.floor(k / 3) * 0.02, 0.1, 1.6), y = e.HOR * (0.32 + 0.025 * (k % 3) + 0.04 * Math.sin(e.time * 0.4 + k));
         const im = R.img(SWIAT, 'papuga_leci_' + [0, 1, 2, 1][Math.floor(e.time * 11 + k * 1.7) % 4]) || P0, w = e.H * 0.034, h = w * im.height / im.width;
         c.save(); c.translate(x, y); c.scale(-1, 1); c.drawImage(im, -w / 2, -h / 2, w, h); c.restore();
       }
-      const u = (e.time * 0.018) % 1.6;
-      if (u < 1.1) for (let k = 0; k < 2; k++) {
+      for (let k = 0; k < n2; k++) {                    // drugie stado: wyzej, w lewo, troche mniejsze (dalej)
+        let u = (0.7 - e.time * 0.017 - (k % 3) * 0.011 - Math.floor(k / 3) * 0.018) % 1.9; if (u < 0) u += 1.9;
+        const x = (u - 0.2) * e.W, y = e.HOR * (0.16 + 0.022 * (k % 3) + 0.03 * Math.sin(e.time * 0.5 + k * 1.3));
+        const im = R.img(SWIAT, 'papuga_leci_' + [0, 1, 2, 1][Math.floor(e.time * 12 + k * 2.1) % 4]) || P0, w = e.H * 0.026, h = w * im.height / im.width;
+        c.drawImage(im, x - w / 2, y - h / 2, w, h);
+      }
+      const u = (e.time * 0.03) % 1.6;
+      if (u < 1.1 && ile > 0.3) for (let k = 0; k < 2; k++) {
         const im = R.img(SWIAT, 'dziobo_leci_' + (Math.floor(e.time * 2.6 + k * 0.5) % 2)) || D0, w = e.H * 0.075, h = w * im.height / im.width;
         c.drawImage(im, e.W * (1.05 - u) + k * e.H * 0.05 - w / 2, e.HOR * (0.18 + k * 0.05) - h / 2, w, h);
       }
+      /* partia 9: wezojad czubaty krazy wysoko (szybuje, co kilka sekund dwa razy machnie skrzydlami), raz na jakis czas */
+      const W0 = R.img(SWIAT, 'wezojad_leci_0'), uw = (e.time * 0.011 + 0.4) % 1.5;
+      if (W0 && uw < 1 && ile > 0.3) {
+        const a = uw * Math.PI * 2, mach = (e.time % 4.3) < 0.9, im = (mach && R.img(SWIAT, 'wezojad_leci_' + (Math.floor(e.time * 5) % 2))) || W0;
+        const w = e.H * 0.11, h = w * im.height / im.width, x = e.W * (0.62 + 0.2 * Math.cos(a) - 0.3 * uw), y = e.HOR * (0.42 + 0.08 * Math.sin(a));
+        c.save(); c.translate(x, y); c.rotate(Math.cos(a) * 0.08); if (Math.sin(a) < 0) c.scale(-1, 1); c.drawImage(im, -w / 2, -h / 2, w, h); c.restore();
+      }
       return;
     }
+    c.globalAlpha = SW.dz;
     const s = e.H * 0.006;
     for (let k = 0; k < 9; k++) {                       // stadko zielonych papug leci w prawo
       const x = e.px(0.1 + e.time * 0.022 + (k % 3) * 0.012 + Math.floor(k / 3) * 0.02, 0.1, 1.6), y = e.HOR * (0.32 + 0.025 * (k % 3) + 0.04 * Math.sin(e.time * 0.4 + k));
@@ -1500,9 +1739,19 @@
     }
     x.putImageData(img, 0, 0); return cv;
   }
+  /* 15.12 (Jakub: swiatlo lampki zamazuje szczegoly pod nim): lampka nie dodaje juz szarego swiatla na wierzch, tylko wycina
+     nocne zaciemnienie tam, gdzie swieci (silnik: T.shadeCut), wiec sciezka i rosliny w snopie maja swoje kolory i szczegoly.
+     Na wierzchu zostaje tylko slaby cieply odcien. */
+  function lampaWytnij(x, v, shadeK) {
+    const k = clamp((SW.noc - 0.05) / 0.5, 0, 1); if (k < 0.02 || !v.rider || v.rider.gy == null) return;
+    if (!LAMPA) LAMPA = lampaObraz();
+    x.save(); x.translate(v.rider.gx, v.rider.gy); x.scale(v.rider.s, v.rider.s); x.globalAlpha = 0.68 * k;          // zdejmuje ok. 2/3 zaciemnienia w srodku snopa
+    x.drawImage(LAMPA, LP.x0, LP.y0, LP.x1 - LP.x0, LP.y1 - LP.y0);
+    x.restore();
+  }
   function lampa(c, k) {
     if (!LAMPA) LAMPA = lampaObraz();
-    c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.5 * k;
+    c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.1 * k;
     c.drawImage(LAMPA, LP.x0, LP.y0, LP.x1 - LP.x0, LP.y1 - LP.y0);
     c.restore();
     c.save(); c.globalCompositeOperation = 'lighter';
@@ -1645,9 +1894,11 @@
     return S;
   }
 
+  const SLOWA_PODST = 'MA-MA O-LA\nTA-TA KU-BA\nA-DA\nMA-JA\nTAJ-GA\nDO-LAR\nKA-JO\nHU-GO\nED\nTA-DZIK\nSŁOŃ\nPA-PU-GA\nMAŁ-PA\nŻA-BA\nSO-WA\nPY-TON\nMO-TYL';
+  const SLOWA_WIECEJ = 'BAM-BUS\nPAL-MA\nBA-NAN\nTRA-WA\nWO-DO-SPAD\nBŁO-TO\nGÓ-RA\nWO-DA\nRY-BA\nPAW\nJE-LEŃ\nLI-A-NA';   // 10.12: + paw, jeleń, liana (nagrania 10.12)
   function dzungla() {
     const assets = { kajo_przod: WYSPA + 'kajo_przod.webp', kajo_macha: WYSPA + 'kajo_macha.webp', hugo: WYSPA + 'hugo_bok.webp', rybka: WYSPA + 'rybka.webp' };
-    for (let k = 1; k <= 16; k++) assets['kajtek_rower_' + k] = WYSPA + 'kajtek_rower_' + k + '.webp';   // R01 z wyspy
+    for (let k = 1; k <= 16; k++) assets['kajtek_rower_' + k] = 'kajtek_lato/kajtek_rower_' + k + '.webp';   // 10.12: R01 lato (v8), wlasny komplet dzungli; wyspa ma swoj zimowy w ../wyspa-kajo-2d5/plany/
     for (const k in GOTOWE) assets[k] = 'plany/' + GOTOWE[k];
     const swiat = {
       id: 'dzungla-2d5',
@@ -1667,14 +1918,39 @@
       haze: HAZE,                                       // gestosc i zasieg mgly zmienia pora dnia (dynamic)
       shadows: CIENIE,                                  // slonce z lewej, troche zza plecow; o zachodzie dluzsze i cieplejsze (dynamic); under: pod dalszymi obiektami (01.12)
       water: { side: 1, from: shore, colors: ['#4a7fa6', '#46799e'], foam: false, soft: 0.35, wet: 0.22 },   // 01.12 (Jakub): bez bialej linii brzegu; miekki, mokry brzeg (silnik)
-      tint, shade, shadeColor: '10,26,24', shadeGrad: [0.32, 0.78], glow: true, glowOcclude: true,   // glow: swiatla nocy nad zaciemnieniem (silnik 26.11); glowOcclude: blizsze obiekty je zaslaniaja (01.12)
+      tint, shade, shadeCut: (x, v, k) => lampaWytnij(x, v, k), shadeColor: '10,26,24', shadeGrad: [0.32, 0.78], glow: true, glowOcclude: true,   // glow: swiatla nocy nad zaciemnieniem (silnik 26.11); glowOcclude: blizsze obiekty je zaslaniaja (01.12)
       overlay: OVL,
       sound: dzwiek(),                                  // 06.12: tla, zwierzeta i muzyka (sekcja dzwiek)
       height, curve, place, dynamic, sprites,
       flats: true, avoid: true,
       /* 08.12.2026: slowa planszy (zaakceptowane przez Jakuba 8.12; kotwice i imiona z wyspy, potem zwierzeta, rosliny i miejsca dzungli)
          i obrazki do nich. Nagrania: dzwieki/litery, sylaby, slowa, podpisy (glos Oli, ElevenLabs 4-8.12). GORA bez obrazka (brak karty). */
-      slowa: 'MA-MA O-LA\nTA-TA KU-BA\nKA-JE-TAN\nA-DA\nMA-JA\nTAJ-GA\nDO-LAR\nKA-JO\nHU-GO\nED\nTA-DZIK\nSŁOŃ\nPA-PU-GA\nMAŁ-PA\nŻA-BA\nSO-WA\nPY-TON\nMO-TYL\nBAM-BUS\nPAL-MA\nBA-NAN\nTRA-WA\nWO-DO-SPAD\nBŁO-TO\nGÓ-RA\nWO-DA\nRY-BA',
+      /* 10.12.2026: pakiety nauki (silnik 10.12). Slowa: kotwice i imiona z wyspy, postaci i zwierzeta dzungli; Więcej słów: rosliny, miejsca i zwierzeta spoza listy podstawowej.
+         Te same nagrania i obrazki co wczesniej (obrazki planszy nizej). slowa = oba pakiety razem, dla starszego silnika bez pakietow. */
+      pakiety: {
+        podstawowy: { rodzaj: 'slowa', jezyk: 'pl', nazwa: 'Słowa', slowa: SLOWA_PODST },
+        rozszerzony: { rodzaj: 'slowa', jezyk: 'pl', nazwa: 'Więcej słów', slowa: SLOWA_WIECEJ },
+        /* 11.12.2026: pakiety Liczenie i Liczby (silnik 11.12, opis w ROZBUDOWA.md). Nagrania Oli 10-11.12 w dzwieki/liczenie i dzwieki/liczby.
+           Grupy stoja po lewej (woda jest po prawej); slonie nie przy stadzie planszy, nic pod wodospadem. Banan rysowany w kodzie, dopoki nie ma rysunku. */
+        liczenie: {
+          rodzaj: 'liczenie', jezyk: 'pl', nazwa: 'Liczenie', strona: -1, bez: [[1340, 1430]],
+          grupy: [
+            /* 15.12: ukryj = zwierzeta planszy tego rodzaju chowaja sie przy grupie (na ekranie tylko te liczone); wisi = jedna malpa z grupy
+               buja sie na lianie i tez jest liczona; zaby przy samej sciezce (widac je takze w nocy) */
+            { formy: ['SŁOŃ', 'SŁONIE', 'SŁONI'], r: 'm', sp: { t: 'slon', k: 'a' }, warianty: [{ k: 'a' }, { k: 'b' }], off: 4.6, odstep: 6.5, h: 2.9, ikona: 'slon_a_0', bez: [[420, 650]], ukryj: ['slon'] },
+            { formy: ['MAŁPA', 'MAŁPY', 'MAŁP'], r: 'z', sp: { t: 'langur' }, off: 2.5, odstep: 4, h: 0.8, ikona: 'langur', ukryj: ['langur', 'malpaHusta', 'makak'],
+              wisi: { t: 'malpaHusta', k: 'langur', dalej: 0.6, przed: 10, badgeY: 3.95 } },
+            { formy: ['ŻABA', 'ŻABY', 'ŻAB'], r: 'z', sp: { t: 'zaba' }, off: RW + 0.35, odstep: 3.2, h: 0.3, ikona: 'zaba_siedzi', ukryj: ['zaba'] }
+          ],
+          koszyk: [{ formy: ['BANAN', 'BANANY', 'BANANÓW'], r: 'm', rysuj: 'banan' }],
+          przelot: [
+            { formy: ['PAPUGA', 'PAPUGI', 'PAPUG'], r: 'z', klatki: ['papuga_leci_0', 'papuga_leci_1', 'papuga_leci_2', 'papuga_leci_1'], ikona: 'papuga_leci_0' },
+            { formy: ['MOTYL', 'MOTYLE', 'MOTYLI'], r: 'm', klatki: ['motyl_1_0', 'motyl_1_1'], ikona: 'motyl_1_0', szer: 0.16 }
+          ]
+        },
+        liczby: { rodzaj: 'liczby', jezyk: 'pl', nazwa: 'Liczby' }
+      },
+      slowa: SLOWA_PODST + '\n' + SLOWA_WIECEJ,
       obrazki: {
         KAJO: { img: 'kajo_macha', podpis: 'PINGWIN KAJO' },
         HUGO: { img: 'hugo', podpis: 'WIELORYB HUGO' },
@@ -1695,11 +1971,14 @@
         TRAWA: { img: 'trawa_1' },
         WODOSPAD: { img: 'woda_spada_1' },
         'BŁOTO': { img: 'bloto' },
-        RYBA: { img: 'rybka' }
+        RYBA: { img: 'rybka' },
+        PAW: { img: 'paw' },
+        'JELEŃ': { img: 'jelen_1' },
+        LIANA: { img: 'liany_1' }
       },
       rider: { draw: kajtekNaRowerku, top: 1.2, hair: '#f2cd66', hair2: '#d6a840', helmet: '#e8475f', vents: '#ffd93d', shirt: '#3677df', stripe: '#ffffff', pants: '#2b3a5c', gloves: '#2b3a5c', frame: '#e8475f', outline: true },
       zones: Z, loop: LOOP,
-      doba: DOBA, pory: [[0, 'dzień'], [750, 'złota godzina'], [950, 'zachód'], [1150, 'zmierzch'], [1350, 'noc'], [2350, 'świt'], [2850, 'dzień']]   // panel deweloperski
+      doba: DOBA, pory: [[0, 'dzień'], [200, 'złota godzina'], [340, 'zachód'], [480, 'zmierzch'], [620, 'noc'], [1220, 'świt'], [1560, 'dzień']]   // panel deweloperski
     };
     SWIAT = swiat;
     Rowerek.registerWorld(swiat);
