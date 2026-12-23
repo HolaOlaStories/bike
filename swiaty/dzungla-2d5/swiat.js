@@ -54,6 +54,8 @@
   for (const [k, n] of [['paw_idzie', 4], ['jelen_skok', 2], ['langur_biegnie', 4], ['gibon', 3], ['kur_bankiwa', 2], ['kura_bankiwa', 2], ['dzieciol', 2],
                         ['dudek', 2], ['czapla_leci', 2], ['wezojad_leci', 2], ['luskowiec', 2], ['papuga_siedzi', 2]]) for (let q = 0; q < n; q++) GOTOWE[k + '_' + q] = k + '_' + q + '.webp';
   for (const k of ['langur_skok', 'kurczak_bankiwa', 'czapla_stoi', 'nosorozec_stoi', 'nosorozec_je', 'tygrysiatko_zaglada', 'langur_zaglada', 'jelen_zaglada']) GOTOWE[k] = k + '.webp';
+  /* 23.12: partia 10 (szary langur w roznych pozach siedzacych od Codexa, narzedzia/grafiki/obrobka_partia10.py). Bez tych plikow siedzi jak dotad */
+  for (const k of ['przod', 'je', 'macha_0', 'macha_1', 'drapie', 'ogon', 'oglada', 'klaszcze_0', 'klaszcze_1', 'spi']) GOTOWE['langur_' + k] = 'langur_' + k + '.webp';
   const GESTOSC = 1;                                   // gestosc dzungli (27.11): 1 = jak teraz; gdyby gra zwalniala na laptopie, np. 0.7
   const WYSPA = '../wyspa-kajo-2d5/plany/';             // wspolne z wyspa: Kajtek, Kajo, Hugo, rybka
 
@@ -117,38 +119,53 @@
     gr.addColorStop(0, bialy === false ? 'rgba(' + rgb + ',1)' : 'rgba(255,255,255,1)'); gr.addColorStop(0.16, 'rgba(' + rgb + ',0.95)'); gr.addColorStop(0.45, 'rgba(' + rgb + ',0.32)'); gr.addColorStop(1, 'rgba(' + rgb + ',0)');
     x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return (KROPKI[key] = cv);
   }
-  /* 02.12 partia 8: obraz wody powtarzany w poziomie co tw metrow, od wzoru przesunietego o sx0 m.
-     Paski ok. 12 cm (wygaszone brzegi karty na 'fade' m bez widocznych schodkow), srodek rysowany jednym kawalkiem na kafel */
-  function wodaPasy(c, im, x0, x1, y0, y1, A, tw, sx0, fade) {
-    if (!(A > 0.003)) return;
-    const n = Math.max(12, Math.round(tw / 0.12)), sw = tw / n, iw = im.width / n, a0 = c.globalAlpha, q0 = Math.round(sx0 / sw);
-    let run = null;
-    const flush = () => { if (run) { c.globalAlpha = run.a; c.drawImage(im, run.c * iw, 0, run.k * iw, im.height, run.x, y0, run.k * sw + 0.004, y1 - y0); run = null; } };
-    for (let x = x0, j = 0; x < x1 - 1e-4; x += sw, j++) {
-      const col = ((q0 + j) % n + n) % n, xm = Math.min(x + sw / 2, x1), e = fade > 0 ? sm(x0, x0 + fade, xm) * (1 - sm(x1 - fade, x1, xm)) : 1, a = A * e;
-      if (run && e > 0.999 && run.e && col === run.c + run.k) { run.k++; continue; }
-      flush(); if (a > 0.003) run = { c: col, k: 1, x, a, e: e > 0.999 };
-    }
-    flush(); c.globalAlpha = a0;
+  /* 23.12 (Jakub: pionowe kreski w grafice wody): paski po 12 cm rysowane jeden przy drugim nachodzily na siebie i kazdy styk swiecil
+     jasniejsza kreska. Teraz kazda klatka zaslony i piany jest raz zlozona w calosc (kafle wzoru + miekkie brzegi) i rysowana jednym
+     kawalkiem. Skladaja sie po jednej na klatke zaraz po wczytaniu planszy (wodaGrzej), wiec wjazd pod wodospad nic nie liczy. */
+  const WODA = new WeakMap(), RYSUJ = typeof CanvasRenderingContext2D === 'function' ? CanvasRenderingContext2D.prototype.drawImage : null;
+  function wodaKarta(im, klucz, szer, wys, tw, sx0, fade, pxm) {
+    let m = WODA.get(im); if (!m) WODA.set(im, m = {});
+    if (m[klucz]) return m[klucz];
+    const w = Math.round(szer * pxm), h = Math.round(wys * pxm), kw = Math.round(tw * pxm);
+    const cv = R.plotno ? R.plotno(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h }), x = cv.getContext('2d'); x.imageSmoothingQuality = 'high';
+    for (let X = -Math.round((sx0 % tw) * pxm); X < w; X += kw) x.drawImage(im, X, 0, kw, h);
+    const gr = x.createLinearGradient(0, 0, w, 0), f = Math.min(0.5, fade / szer);
+    for (let k = 0; k <= 10; k++) { const t = k / 10, a = t * t * (3 - 2 * t); gr.addColorStop(f * t, 'rgba(0,0,0,' + a.toFixed(4) + ')'); }
+    for (let k = 10; k >= 0; k--) { const t = k / 10, a = t * t * (3 - 2 * t); gr.addColorStop(1 - f * t, 'rgba(0,0,0,' + a.toFixed(4) + ')'); }
+    x.globalCompositeOperation = 'destination-in'; x.fillStyle = gr; x.fillRect(0, 0, w, h);
+    return (m[klucz] = R.gotowe ? R.gotowe(cv) : cv);
+  }
+  /* wymiary: wejscie 8,5 x 5,1 m (3 kafle), boczne zaslony 3,3 x 6,2 m w 3 przesunieciach; piana 8 m wzoru w 4 przesunieciach */
+  const zaslonaKarta = (im, wej, j) => wej ? wodaKarta(im, 'we', 8.5, 5.1, 8.5 / 3, 0, 1.1, 150) : wodaKarta(im, 'b' + j, 3.3, 6.2, 3.3, j * 0.37 * 3.3, 1.32, 170);
+  const pianaKarta = (im, wej, j) => wej ? wodaKarta(im, 'pw', 9.3, 1.3, 8, 0, 1.1, 150) : wodaKarta(im, 'p' + j, 4.1, 1.8, 8, (j * 3) % 8, 1.1, 150);
+  let wodaN = 0;
+  function wodaGrzej(T) {
+    const im0 = R.img(T, 'kurtyna_wody_0'); if (!im0 || im0.__zast || !R.img(T, 'piana_3')) return;
+    if (!(WODA.get(im0) || {}).we) wodaN = 0;
+    if (wodaN >= 36) return;
+    const n = wodaN++, a = n % 4, t = Math.floor(n / 4);   // t: 0 wejscie, 1-3 boczne, 4 piana wejscia, 5-8 piana boczna
+    const im = R.img(T, (t < 4 ? 'kurtyna_wody_' : 'piana_') + a); if (!im) return;
+    if (t < 4) zaslonaKarta(im, t === 0, t - 1); else pianaKarta(im, t === 4, t - 5);
   }
   /* zaslona wody z 4 klatek (8 na sekunde, przenikanie) i piana u stop (5 na sekunde); false = brak plikow, rysuj po staremu */
   function kurtynaFoto(c, sp, time, T) {
     const k0 = R.img(T, 'kurtyna_wody_0'); if (!k0 || k0.__zast) return false;
-    const seg = sp.seg || 0, wejscie = sp.szer > 5, a0 = c.globalAlpha, A = a0 * (0.8 - 0.48 * SW.noc) * (wejscie ? 0.75 : 1), W2 = sp.szer / 2, H = sp.h;   // noca woda ledwo widoczna
-    const tw = wejscie ? sp.szer / Math.round(sp.szer / 3.3) : sp.szer, fade = wejscie ? 1.1 : W2 * 0.8;
-    c.save();   // bez trybu 'screen': karty leza na przezroczystej warstwie, tam czarne tlo zostaloby czarne
-    const u = time * 8 + seg * 1.3, a = Math.floor(u) % 4, t = u - Math.floor(u);
-    const f1 = R.img(T, 'kurtyna_wody_' + a), f2 = R.img(T, 'kurtyna_wody_' + (a + 1) % 4), sx = wejscie ? 0 : seg * 0.37 * tw;
-    if (f1) wodaPasy(c, f1, -W2, W2, -H, 0, A * Math.min(1, 1.6 * (1 - t)), tw, sx, fade);
-    if (f2) wodaPasy(c, f2, -W2, W2, -H, 0, A * Math.min(1, 1.6 * t), tw, sx, fade);
+    const seg = sp.seg || 0, wejscie = sp.szer > 5, a0 = c.globalAlpha, H = sp.h, od = odl(c); if (od > 80) return true;
+    /* z daleka 12 bocznych zaslon stoi jedna za druga i dodawaly sie do jasnego bloku: dalsze sa coraz slabsze */
+    const A = a0 * (0.8 - 0.48 * SW.noc) * (wejscie ? 0.75 : 1 - 0.85 * sm(10, 30, od)), W2 = sp.szer / 2, sk = 0.95 * c.canvas.height / od;   // noca woda ledwo widoczna
+    const rys = (im, x, y, w, h, al) => { if (al < 0.004) return; c.globalAlpha = al; RYSUJ.call(c, R.mip ? R.mip(im, w * sk) : im, x, y, w, h); };
+    const u = time * 8 + seg * 1.3, a = Math.floor(u) % 4, t = u - Math.floor(u), j = ((seg - 1) % 3 + 3) % 3;
+    const f1 = R.img(T, 'kurtyna_wody_' + a), f2 = R.img(T, 'kurtyna_wody_' + (a + 1) % 4);
+    if (f1) rys(zaslonaKarta(f1, wejscie, j), -W2, -H, 2 * W2, H, A * Math.min(1, 1.6 * (1 - t)));
+    if (f2) rys(zaslonaKarta(f2, wejscie, j), -W2, -H, 2 * W2, H, A * Math.min(1, 1.6 * t));
     const p0 = R.img(T, 'piana_0');
     if (p0 && !p0.__zast) {                           // piana: obraz 8 m x 2 m; kolejne karty co 3 m biora dalszy kawalek tego samego pasa
-      const v = time * 5 + seg * 0.7, b = Math.floor(v) % 4, s = v - Math.floor(v), PW = W2 + 0.4, ph = wejscie ? 1.3 : 1.8, pa = A * (wejscie ? 0.6 : 0.85);
-      const g1 = R.img(T, 'piana_' + b), g2 = R.img(T, 'piana_' + (b + 1) % 4), px = (seg * 3) % 8;
-      if (g1) wodaPasy(c, g1, -PW, PW, -ph * 0.82, ph * 0.18, pa * Math.min(1, 1.6 * (1 - s)), 8, px, 1.1);
-      if (g2) wodaPasy(c, g2, -PW, PW, -ph * 0.82, ph * 0.18, pa * Math.min(1, 1.6 * s), 8, px, 1.1);
+      const v = time * 5 + seg * 0.7, b = Math.floor(v) % 4, q = v - Math.floor(v), PW = W2 + 0.4, ph = wejscie ? 1.3 : 1.8, pa = A * (wejscie ? 0.6 : 0.85), jp = seg % 4;
+      const g1 = R.img(T, 'piana_' + b), g2 = R.img(T, 'piana_' + (b + 1) % 4);
+      if (g1) rys(pianaKarta(g1, wejscie, jp), -PW, -ph * 0.82, 2 * PW, ph, pa * Math.min(1, 1.6 * (1 - q)));
+      if (g2) rys(pianaKarta(g2, wejscie, jp), -PW, -ph * 0.82, 2 * PW, ph, pa * Math.min(1, 1.6 * q));
     }
-    c.restore();
+    c.globalAlpha = a0;
     return true;
   }
   function swiec(c, rgb, x, y, r, a, sy, bialy) {       // kropka swiatla o promieniu r metrow (najmniej 2 px); sy splaszcza (poswiata na ziemi)
@@ -157,7 +174,7 @@
     c.globalAlpha = Math.min(1, a); c.drawImage(kropka(rgb, bialy), x - rr, y - rr * ky, 2 * rr, 2 * rr * ky);
   }
   /* jak daleko (w metrach) jest miejsce, w ktorym rysujemy: daleko swiatla gasna, inaczej przy horyzoncie migocze pas drobnych kropek */
-  const odl = (c) => 0.95 * c.canvas.height / (Math.abs(c.getTransform().a) || 1);
+  const odl = (c) => R.odl || 0.95 * c.canvas.height / (Math.abs(c.getTransform().a) || 1);   // R.odl: silnik zna odleglosc rysowanej karty (23.12)
   swiatlo(0);                                           // niebo i Kajtek maja swiatlo, zanim pierwszy raz ruszy dynamic
   const KOL = { cyjan: '110,255,230', ziel: '160,255,120', fiolet: '200,150,255', roz: '255,140,220', zolty: '255,232,120', bursztyn: '255,176,60', czerw: '255,90,60' };
 
@@ -198,6 +215,8 @@
   const DAL = 2000;
   const SHORE = [[0, DAL], [630, DAL], [655, 60], [672, 13], [752, 13], [772, 60], [800, DAL], [1110, DAL], [1135, 60], [1160, 9],
                  [1365, 9], [1373, 2.3], [1409, 2.3], [1420, 9], [1440, 9], [1462, 60], [1490, DAL], [1800, DAL]];
+  const WEJSCIE = [[1371, 'zarosla', -8.6, 5.2, 0, 1], [1371, 'zarosla', -13.5, 5.8, 1, -1], [1370, 'skala', -7.6, 1.9, 0, 1], [1369, 'paprocDrzewiasta', -10.4, 4.4, 1, 1], [1368, 'paproc', -6.6, 1.1, 2, 1],
+    [1367, 'zarosla', -17, 5, 2, 1], [1366, 'monstera', -9, 1.5, 0, 1], [1365, 'banan', -13, 4.2, 1, 1], [1372, 'drzewo', -17, 13, 1, 1], [1374, 'drzewo', -11.5, 12, 0, -1]];
   function shore(z) {
     const zl = wrap(z);
     for (let k = 1; k < SHORE.length; k++) if (zl <= SHORE[k][0]) { const a = SHORE[k - 1], b = SHORE[k]; return a[1] + (b[1] - a[1]) * sm(a[0], b[0], zl); }
@@ -249,7 +268,8 @@
       x.fillStyle = gr; x.beginPath(); x.arc(0, 0, 64, 0, Math.PI * 2); x.fill(); PLAMA = cv;
     }
     if (R.pass) return;                                 // maska swiatel (silnik 01.12): plama na ziemi niczego nie zaslania
-    const hh = Math.max(0.03, rz * 1.6 / Math.max(2, odlC(c))), ga = c.globalAlpha, op = c.globalCompositeOperation;
+    const od = odlC(c); if (od > 65) return;            // 23.12: dalej plama ma mniej niz piksel wysokosci
+    const hh = Math.max(0.03, rz * 1.6 / Math.max(2, od)), ga = c.globalAlpha, op = c.globalCompositeOperation;
     /* 01.12 (Jakub: smugi cieni wychodza przed rosliny): plama idzie pod to, co juz narysowane (dalsze rosliny), blizsze ja zaslonia */
     if (R.shadowUnder) c.globalCompositeOperation = 'destination-over';
     c.globalAlpha = ga * a * (1 - 0.45 * SW.noc);
@@ -259,7 +279,7 @@
   /* o.sinks: osobny dolny margines dla kazdego pliku; o.kh: mnoznik wysokosci dla kazdego pliku (np. plaska skala nizsza niz glaz) */
   function wariant(keys, o) {
     const cards = keys.map((k, q) => R.card(k, o && o.sinks ? Object.assign({}, o, { sink: o.sinks[q] }) : o)), pl = o && o.pl, kh = o && o.kh;
-    return function (c, sp, time, T) {
+    const fn = function (c, sp, time, T) {
       const n = keys.length, s0 = (sp.v || 0) % n;
       for (let j = 0; j < n; j++) {
         const q = (s0 + j) % n, im = R.img(T, keys[q]); if (!im) continue;
@@ -268,6 +288,13 @@
         cards[q](c, sp, time, T); sp.h = h0; return;
       }
     };
+    /* 23.12: te same liczby dla silnika, zeby mogl pominac karte schowana za blizszymi (pole karta, patrz przeslon w silniku) */
+    if (cards[0] && cards[0].karta) fn.karta = (sp, T, od, K) => {
+      const n = keys.length, s0 = (sp.v || 0) % n;
+      for (let j = 0; j < n; j++) { const q = (s0 + j) % n, im = R.img(T, keys[q]); if (im) { cards[q].karta(sp, T, od, K, kh && !im.__zast ? (sp.h || 2) * kh[q] : 0); K.pl = pl || null; return true; } }
+      return false;
+    };
+    return fn;
   }
   const trzy = (k) => [k + '_1', k + '_2', k + '_3'];
   const RUM = [1, 2, 3].map((n) => R.card('skala_plaza_' + n, { sink: 0.06 }));
@@ -285,14 +312,25 @@
   function obrazKarty(T, keys, sp) { const n = keys.length, s0 = (sp.v || 0) % n; for (let j = 0; j < n; j++) { const im = R.img(T, keys[(s0 + j) % n]); if (im) return im; } return null; }
   function male(keys, sink, daleko) {                   // drobne rosliny: bez cienia i rysowane tylko blisko (dalej i tak ich nie widac)
     const cards = keys.map((k) => R.card(k, { sink, shadow: false }));
-    return function (c, sp, time, T) {
+    const fn = function (c, sp, time, T) {
       if (odlC(c) > daleko) return;
       const n = keys.length, s0 = (sp.v || 0) % n;
       for (let j = 0; j < n; j++) { const q = (s0 + j) % n; if (R.img(T, keys[q])) return cards[q](c, sp, time, T); }
     };
+    if (cards[0].karta) fn.karta = (sp, T, od, K) => {
+      if (od > daleko) return false;
+      const n = keys.length, s0 = (sp.v || 0) % n;
+      for (let j = 0; j < n; j++) { const q = (s0 + j) % n; if (R.img(T, keys[q])) return cards[q].karta(sp, T, od, K); }
+      return false;
+    };
+    return fn;
   }
-  const odlC = (c) => 0.95 * c.canvas.height / (Math.abs(c.getTransform().a) || 1);
-  function zasieg(fn, metry) { return function (c, sp, time, T) { if (odlC(c) <= metry) return fn(c, sp, time, T); }; }
+  const odlC = (c) => R.odl || 0.95 * c.canvas.height / (Math.abs(c.getTransform().a) || 1);
+  function zasieg(fn, metry) {
+    const f = function (c, sp, time, T) { if (odlC(c) <= metry) return fn(c, sp, time, T); };
+    if (fn.karta) f.karta = (sp, T, od, K) => od <= metry && fn.karta(sp, T, od, K);
+    return f;
+  }
   /* postac z rysunku, ktory patrzy w LEWO; f = 1 odwraca ja w prawo. ox: gdzie w szerokosci rysunku stoi punkt (0, 0) */
   function postac(c, im, w, h, ox, f, sink) {
     const x0 = -w * ox, y0 = -h * (1 - (sink || 0));
@@ -340,6 +378,10 @@
     else postac(c, im, w, h, ox, f, (o && o.sink) || 0.01);
     return true;
   }
+  /* partia 10: [gdzie w szerokosci rysunku siedzi cialo, polowa szerokosci plamy cienia, dwie klatki?] (partia10_meta.json) */
+  const LANGUR10 = { przod: [0.421, 0.379], je: [0.478, 0.291], macha: [0.517, 0.312, 1], drapie: [0.448, 0.364], ogon: [0.507, 0.451], oglada: [0.44, 0.333],
+    klaszcze: [0.49, 0.332, 1], spi: [0.542, 0.398] }, POZY10 = ['macha', 'je', '', 'drapie', 'przod', 'ogon', 'oglada'];
+  const L10 = (k, p) => ({ t: 'langur', k, wymaga: 'langur_' + k + (p || ''), ikona: 'langur_' + k + (p || '') }), MAKAK = { t: 'makak', h: 0.8, ikona: 'makak_lwi' };
   const nocne = () => clamp((SW.noc - 0.3) / 0.35, 0, 1);  // sowa, lori, cywetka wychodza, gdy robi sie ciemno; jezozwierz juz o zmierzchu
   /* 15.12 (Jakub: dzieci wola plansze, na ktorych jest wiecej zwierzat): zwierzeta przechodza przez sciezke co 70-130 m
      (losowo, z gotowych rysunkow): paw idzie, jelen przeskakuje, makak i cywetka (noca) przebiegaja, papugi i dzioborozec przelatuja nisko */
@@ -622,8 +664,25 @@
       c.save(); c.translate(x, y + Math.abs(Math.sin(time * 1.8)) * 0.012); c.rotate(Math.sin(time * 1.3) * 0.04); c.drawImage(im, -wk / 2, -hk, wk, hk); c.restore();
     },
     /* malpy: langur siedzi przy sciezce albo buja sie na lianie; brazowy makak buja sie przy stadzie (to nie Tadzik: Tadzik jest malym sloniem) */
+    /* 23.12 (Jakub: szara malpka w roznych pozach): sp.k = poza ('' = dawna). macha: dwie klatki seriami; noca 'ogon' (i co druga malpa
+       przy sciezce) spi; policzona (sp.brawo z silnika) klaszcze. O spaniu decyduje chwila, w ktorej malpa sie pojawia, zeby nie zasypiala na oczach */
     langur(c, sp, time, T) {
-      const im = R.img(T, 'langur'); if (!im) return;
+      if (sp.k !== 'zloty' && R.img(T, 'langur_przod')) {
+        if (!(time - sp._t < 2 && time >= sp._t)) sp._spi = SW.noc > 0.55 && (sp.k === 'ogon' || (sp.los && sp.c > 0.5));
+        sp._t = time;
+        let k = sp._spi ? 'spi' : sp.k || '', kl = 0;
+        if (sp.brawo && time - sp.brawo < 6) k = 'klaszcze';
+        if (k === 'klaszcze') kl = Math.floor((time - (sp.brawo || 0)) * 7) % 2;
+        if (k === 'macha') { const q = (time + sp.c * 7) % 3.2; kl = q < 2.2 ? Math.floor(q * 4.5) % 2 : 0; }
+        const D = LANGUR10[k], im = D && R.img(T, 'langur_' + k + (D[2] ? '_' + kl : ''));
+        if (im) {
+          const h = 0.778, w = h * im.width / im.height;
+          stopa(c, w * D[1] * 0.95);
+          c.rotate(Math.sin(time * (k === 'spi' ? 0.7 : 1.1) + sp.c * 20) * (k === 'klaszcze' ? 0.012 : k === 'spi' ? 0.015 : 0.025));
+          return postac(c, im, w, h, D[0], sp.face || 1, 0.02);
+        }
+      }
+      const im = (sp.k === 'zloty' && R.img(T, 'langur_zloty')) || R.img(T, 'langur'); if (!im) return;   // 23.12: langur zloty = ten sam rysunek, inne futro
       const h = wys(im, 'langur'), w = h * im.width / im.height;
       stopa(c, w * 0.3);
       c.rotate(Math.sin(time * 1.1 + sp.c * 20) * 0.03);
@@ -813,7 +872,8 @@
       const h = 30, w = h * im.width / im.height, a00 = c.globalAlpha;
       c.save();
       if (sp.otwor) {                                   // 08.12: otwor na sciezke (pod nawisem), skala zdjecia zostaje nad nim i po lewej
-        const o = sp.otwor; c.beginPath(); c.rect(-w / 2 - 1, -h * 1.05, w + 2, h * 1.1); c.rect(o[0] - sp.off, -o[2], o[1] - o[0], o[2] + 1); c.clip('evenodd');
+        /* 23.12 (Jakub: nadal widac wyciete grafiki): otwor z miekkimi brzegami jest juz w plikach klif i woda_spada (narzedzia/grafiki/poprawki_2026_12_23.py) */
+        if (im.__zast) { const o = sp.otwor; c.beginPath(); c.rect(-w / 2 - 1, -h * 1.05, w + 2, h * 1.1); c.rect(o[0] - sp.off, -o[2], o[1] - o[0], o[2] + 1); c.clip('evenodd'); }
         c.globalAlpha = a00 * sm(3, 9, odl(c));         // tuz przed wejsciem woda przechodzi w zaslony przy sciezce, bez skoku
       }
       c.drawImage(im, -w / 2, -h * 0.985, w, h);
@@ -987,6 +1047,11 @@
     const ph = time * 0.14 + sp.c * 20;
     c.translate(Math.sin(ph) * 1.5, -Math.abs(Math.sin(time * 5 + sp.c * 9)) * 0.012);
     return blyskOczu(c, T, sp.k, Math.cos(ph) > 0 ? 1 : -1, a, sp.k === 'cywetka' ? KOL.ziel : KOL.zolty);
+  };
+  sprites.lasSciana.karta = (sp, T, od, K) => {        // 23.12: jak wyzej, dla silnika; mirror wokol srodka kawalka, nie wokol osi karty
+    const im = obrazKarty(T, trzy('las_sciana'), sp); if (!im || im.__zast) return false;
+    const h = sp.h, w = h * im.width / im.height, x0 = sp.side > 0 ? 0 : -w;
+    K.im = im; K.w = w; K.h = h; K.y0 = -h * 0.995; K.fl = (sp.face || 1) < 0; K.x0 = K.fl ? -x0 - w : x0; K.sh = 0; K.pl = null; return true;
   };
   sprites.swiecace.glow = function (c, sp, time, T) {   // jasne czesci rosliny (osobny rysunek _swiatlo) i poswiata na ziemi wokol niej
     const n = SW.noc; if (n < 0.03) return false;
@@ -1355,11 +1420,18 @@
     if (inZ(zl, 'kurtyna')) {
       const k = zl - Z.kurtyna[0];
       if (k === 0) out.push({ t: 'kurtyna', off: 0, szer: 8.5, h: 5.1, seg: 0, w: 20 });
-      if (k % 8 === 0) out.push({ t: 'pianaTafla', off: RW + 3.0 });   // 02.12 partia 8: co 8 m, wzor przechodzi w nastepny
-      if (k % 4 === 0 && k < 36) out.push({ t: 'nawis', off: 0.3, h: 7.5, v: (k >> 2) & 1, w: 20 });
-      if (k % 3 === 0) out.push({ t: 'skalaSciana', off: -(RW + 0.7), h: 6.5 + rnd(i, 441) * 1.2, v: k % 2, face: 1, w: 20 }, { t: 'kurtyna', off: RW + 2.2, szer: 3.3, h: 6.2, seg: k / 3 + 1, w: 12 });   // 01.12 (Jakub: tam, gdzie woda spada, ma byc woda): spada do jeziora, brzeg 2,3 m od osi
+      if (k % 8 === 5 && k < 32) out.push({ t: 'pianaTafla', off: RW + 3.0 });   // 02.12 partia 8: co 8 m, wzor przechodzi w nastepny; 23.12: od 1373 m, gdzie jest juz woda (piana lezala na sciezce)
+      /* 23.12 (Jakub: skaly nadal za blisko Kaja): zdjecie sciany ma 4,2-5 m szerokosci, wiec liczy sie jego prawy brzeg (47,5% szerokosci od
+         srodka): stoi 1,3 m za brzegiem sciezki. Nawis wiekszy (8,5 m), jego lewa sciana konczy sie 3,3 m od osi. Pas przy sciezce maja male rosliny */
+      if (k % 4 === 0 && k < 36) out.push({ t: 'nawis', off: 0.1, h: 8.5, v: (k >> 2) & 1, w: 20 });
+      const hs = 6.5 + rnd(i, 441) * 1.2;
+      if (k % 2 === 1) out.push({ t: 'drobne', off: -(RW + 0.5 + rnd(i, 442) * 0.7), h: 0.2 + rnd(i, 443) * 0.16, v: Math.floor(rnd(i, 444) * 3), face: 1, w: 4 });
+      if (k % 4 === 2) out.push({ t: 'paproc', off: -(RW + 1.25 + rnd(i, 448) * 0.3), h: 0.55 + rnd(i, 449) * 0.3, v: Math.floor(rnd(i, 450) * 3), face: 1, w: 6 });
+      if (k % 3 === 0) out.push({ t: 'skalaSciana', off: -(RW + 1.3) - 0.475 * 0.654 * hs, h: hs, v: k % 2, face: 1, w: 20 }, { t: 'kurtyna', off: RW + 2.2, szer: 3.3, h: 6.2, seg: k / 3 + 1, w: 12 });   // 01.12 (Jakub: tam, gdzie woda spada, ma byc woda): spada do jeziora, brzeg 2,3 m od osi
     }
-    if (zl > Z.kurtyna[0] - 30 && zl < Z.kurtyna[0] - 2 && zl % 5 === 0) out.push({ t: 'skala', off: -(RW + 2.6 + rnd(i, 445) * 3), h: 4 + rnd(i, 446) * 3, v: Math.floor(rnd(i, 447) * 3), face: 1, w: 30 });
+    if (zl > Z.kurtyna[0] - 30 && zl < Z.kurtyna[0] - 2 && zl % 5 === 0) out.push({ t: 'skala', off: -(RW + 1.5 + 0.55 * (4 + rnd(i, 446) * 3) + rnd(i, 445) * 2), h: 4 + rnd(i, 446) * 3, v: Math.floor(rnd(i, 447) * 3), face: 1, w: 30 });
+    /* 23.12: lewy koniec skalnej sciany przy wejsciu pod nawis chowa sie w gaszczu (bez niego widac bylo pionowy brzeg zdjecia i pusta ziemie) */
+    for (const e of WEJSCIE) if (zl === e[0]) out.push({ t: e[1], off: e[2], h: e[3], v: e[4], face: e[5], w: 30 });
     /* blotniste kaluze na sciezce: Kajtek je omija */
     if (inZ(zl, 'kaluze')) { const k = zl - Z.kaluze[0]; if (k % 13 === 6) out.push({ t: 'bloto', off: ((Math.floor(k / 13) & 1) ? 1 : -1) * 0.7, avoid: 0.6, k: 0.9 + rnd(i, 451) * 0.25 }); }
     /* zwierzeta dzungli: langury, malpy na lianach, pawie, jelenie aksis */
@@ -1368,7 +1440,7 @@
       const side = rnd(i, 501) < 0.5 ? -1 : 1;
       /* 15.12: wiecej zwierzat (Jakub): langury, malpy na lianach, pawie i jelenie gesciej i w wiekszej czesci trasy */
       if ((inZ(zl, 'sciezka') || inZ(zl, 'bambusy') || inZ(zl, 'powrot') || inZ(zl, 'slonie') || inZ(zl, 'wodospad')) && rnd(i, 502) < 0.02) {
-        const off = side * (RW + 0.9 + rnd(i, 503) * 2.2); if (!woda(off)) out.push({ t: 'langur', off, face: -side, c: rnd(i, 504), w: 8 });
+        const off = side * (RW + 0.9 + rnd(i, 503) * 2.2); if (!woda(off)) out.push({ t: 'langur', k: POZY10[Math.floor(rnd(i, 533) * 7)], los: 1, off, face: -side, c: rnd(i, 504), w: 8 });
       }
       if ((inZ(zl, 'sciezka') || inZ(zl, 'bambusy') || inZ(zl, 'powrot') || inZ(zl, 'wodospad')) && rnd(i, 505) < 0.012) {
         const off = side * (RW + 1.0 + rnd(i, 506) * 1.5); if (!woda(off)) out.push({ t: 'malpaHusta', off, face: -side, c: rnd(i, 507), w: 15 });
@@ -1557,7 +1629,7 @@
   }
   function niebo(v, T) {
     R.layer(v, T, Object.assign({ img: 'tlo' }, NIEBO));
-    rozgrzej(v, T);
+    rozgrzej(v, T); wodaGrzej(T);
     if (SW.niebo[0] > 0.004) R.layer(v, T, Object.assign({ img: 'tlo_zachod', alpha: SW.niebo[0] }, NIEBO));
     if (SW.niebo[1] > 0.004) R.layer(v, T, Object.assign({ img: 'tlo_noc', alpha: SW.niebo[1] }, NIEBO));
   }
@@ -1895,7 +1967,7 @@
   }
 
   const SLOWA_PODST = 'MA-MA O-LA\nTA-TA KU-BA\nA-DA\nMA-JA\nTAJ-GA\nDO-LAR\nKA-JO\nHU-GO\nED\nTA-DZIK\nSŁOŃ\nPA-PU-GA\nMAŁ-PA\nŻA-BA\nSO-WA\nPY-TON\nMO-TYL';
-  const SLOWA_WIECEJ = 'BAM-BUS\nPAL-MA\nBA-NAN\nTRA-WA\nWO-DO-SPAD\nBŁO-TO\nGÓ-RA\nWO-DA\nRY-BA\nPAW\nJE-LEŃ\nLI-A-NA';   // 10.12: + paw, jeleń, liana (nagrania 10.12)
+  const SLOWA_WIECEJ = 'BAM-BUS\nPAL-MA\nBA-NAN\nTRA-WA\nWO-DO-SPAD\nBŁO-TO\nGÓ-RA\nWO-DA\nRY-BA\nPAW\nJE-LEŃ\nLIA-NA';   // 10.12: + paw, jeleń, liana (nagrania 10.12)
   function dzungla() {
     const assets = { kajo_przod: WYSPA + 'kajo_przod.webp', kajo_macha: WYSPA + 'kajo_macha.webp', hugo: WYSPA + 'hugo_bok.webp', rybka: WYSPA + 'rybka.webp' };
     for (let k = 1; k <= 16; k++) assets['kajtek_rower_' + k] = 'kajtek_lato/kajtek_rower_' + k + '.webp';   // 10.12: R01 lato (v8), wlasny komplet dzungli; wyspa ma swoj zimowy w ../wyspa-kajo-2d5/plany/
@@ -1915,6 +1987,7 @@
       ],
       tex: { ground: { img: 'podloze', m: 6 }, road: { img: 'sciezka', m: 5 }, water: { img: 'woda', m: 9, drift: 0.4 }, ground2: { img: 'plaza_piasek', m: 3.6 } },
       ground2: plazaOd,                                 // silnik 30.11: od ilu metrow w strone wody lezy drugie podloze (plaza)
+      cull: true,                                       // 23.12: silnik pomija karty w calosci schowane za blizszymi
       haze: HAZE,                                       // gestosc i zasieg mgly zmienia pora dnia (dynamic)
       shadows: CIENIE,                                  // slonce z lewej, troche zza plecow; o zachodzie dluzsze i cieplejsze (dynamic); under: pod dalszymi obiektami (01.12)
       water: { side: 1, from: shore, colors: ['#4a7fa6', '#46799e'], foam: false, soft: 0.35, wet: 0.22 },   // 01.12 (Jakub): bez bialej linii brzegu; miekki, mokry brzeg (silnik)
@@ -1938,8 +2011,11 @@
             /* 15.12: ukryj = zwierzeta planszy tego rodzaju chowaja sie przy grupie (na ekranie tylko te liczone); wisi = jedna malpa z grupy
                buja sie na lianie i tez jest liczona; zaby przy samej sciezce (widac je takze w nocy) */
             { formy: ['SŁOŃ', 'SŁONIE', 'SŁONI'], r: 'm', sp: { t: 'slon', k: 'a' }, warianty: [{ k: 'a' }, { k: 'b' }], off: 4.6, odstep: 6.5, h: 2.9, ikona: 'slon_a_0', bez: [[420, 650]], ukryj: ['slon'] },
-            { formy: ['MAŁPA', 'MAŁPY', 'MAŁP'], r: 'z', sp: { t: 'langur' }, off: 2.5, odstep: 4, h: 0.8, ikona: 'langur', ukryj: ['langur', 'malpaHusta', 'makak'],
-              wisi: { t: 'malpaHusta', k: 'langur', dalej: 0.6, przed: 10, badgeY: 3.95 } },
+            { formy: ['MAŁPA', 'MAŁPY', 'MAŁP'], r: 'z', sp: { t: 'langur' }, off: 2.5, odstep: 4, h: 0.8, ikona: 'langur', ukryj: ['langur', 'malpaHusta', 'makak', 'zaglada:langur'], mieszaj: true,
+              /* 23.12 (Jakub: co najmniej 3 rodzaje, siedzace): langur szary, makak lwi, langur zloty (po zatwierdzeniu rysunku); od 4 malp jedna wisi */
+              /* 23.12 po poludniu: szary langur w siedmiu pozach (partia 10), co czwarta malpa to makak lwi */
+              warianty: [L10('macha', '_0'), MAKAK, L10('je'), { t: 'langur', k: 'zloty', wymaga: 'langur_zloty', ikona: 'langur_zloty' }, L10('drapie'), { t: 'langur', ikona: 'langur' }, MAKAK, L10('przod'), L10('ogon'), L10('oglada')],
+              wisi: { t: 'malpaHusta', k: 'makak', od: 4, dalej: 0.6, przed: 10, badgeY: 3.95, ikona: 'makak_wisi' } },
             { formy: ['ŻABA', 'ŻABY', 'ŻAB'], r: 'z', sp: { t: 'zaba' }, off: RW + 0.35, odstep: 3.2, h: 0.3, ikona: 'zaba_siedzi', ukryj: ['zaba'] }
           ],
           koszyk: [{ formy: ['BANAN', 'BANANY', 'BANANÓW'], r: 'm', rysuj: 'banan' }],
