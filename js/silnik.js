@@ -35,23 +35,21 @@ R.settings = settings;
 /* 22.12.2026 (Jakub): KA-JE-TAN nie jest juz slowem w grze. Zapisane wlasne slowa traca te linie; pozostale zostaja bez zmian. */
 if (typeof settings.words === 'string' && settings.words.split('\n').some((l) => l.trim().toUpperCase() === 'KA-JE-TAN'))
   settings.words = settings.words.split('\n').filter((l) => l.trim().toUpperCase() !== 'KA-JE-TAN').join('\n');
-/* 22.12.2026 (Jakub): imie dziecka, ktore jedzie. Rodzic wpisuje je na starcie z podzialem na sylaby (ZO-SIA). Na ekranie
-   "Pedałuj, Zosia!" i "Brawo, Zosia!", a ZO-SIA jest pierwszym slowem do ulozenia. Puste pole: "Pedałuj!" i pierwsze slowo KA-JO.
-   Imie zostaje tylko na tym urzadzeniu (localStorage rowerek.dziecko), przycisk "Następne dziecko" je czysci.
+/* 22.12.2026 (Jakub): imie dziecka, ktore jedzie. Rodzic wpisuje je na starcie; na ekranie jest "Pedałuj, Zosia!" i "Brawo, Zosia!".
+   23.12 (Jakub): imion nie czytamy i nie ukladamy z liter ani sylab (nie nagramy wszystkich, a glos przegladarki sie nie nadaje),
+   wiec imie jest tylko napisem, a pierwsze slowo to zawsze KA-JO. Imie zostaje tylko na tym urzadzeniu (localStorage rowerek.dziecko), przycisk "Następne dziecko" je czysci.
    Stare pole settings.name ("Imię rowerzysty" w Ustawieniach) nie jest juz uzywane. */
 let child = String(store.get('dziecko', '') || '').slice(0, 24);
-function childSyl() {                               // 'zo - sia ' -> 'ZO-SIA'; dwa imiona: 'AN-NA MA-RI-A'
-  return child.toLocaleUpperCase('pl-PL').replace(/[^\p{L}\s-]/gu, '').replace(/\s*-\s*/g, '-').replace(/-{2,}/g, '-')
-    .replace(/\s+/g, ' ').replace(/(^|\s)-+|-+(?=\s|$)/g, '$1').trim();
-}
-function childName() {                              // 'ZO-SIA' -> 'Zosia'
-  return childSyl().split(' ').filter(Boolean).map((p) => { const w = p.replace(/-/g, '').toLocaleLowerCase('pl-PL'); return w.charAt(0).toLocaleUpperCase('pl-PL') + w.slice(1); }).join(' ');
+function childName() {                              // 'zosia' -> 'Zosia', 'Anna-Maria' zostaje; wpis z 22.12 z podzialem na sylaby 'ZO-SIA' -> 'Zosia'
+  let s = child.replace(/[^\p{L}\s'-]/gu, '').replace(/\s*-+\s*/g, '-').replace(/\s+/g, ' ').replace(/^[-\s]+|[-\s]+$/g, '');
+  if (s.length > 1 && s === s.toLocaleUpperCase('pl-PL')) s = s.replace(/-/g, '').toLocaleLowerCase('pl-PL');
+  return s.replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toLocaleUpperCase('pl-PL'));
 }
 function setChild(v) {
   child = String(v || '').slice(0, 24);
   try { if (child.trim()) localStorage.setItem('rowerek.dziecko', JSON.stringify(child)); else localStorage.removeItem('rowerek.dziecko'); } catch (e) {}
 }
-R.child = () => ({ wpis: child, sylaby: childSyl(), imie: childName() });
+R.child = () => ({ wpis: child, imie: childName() });
 /* wersja na stronie (holaolastories.com): narzedzia/zbuduj_strone.py wstawia window.ROWEREK_WEB przed silnikiem.
    lazy: grafiki planszy wczytuja sie dopiero po jej wybraniu; thumbs: gotowe miniatury kart; auto: rozdzielczosc pod moc komputera;
    worlds: lista id plansz pokazywanych na stronie (inne swiaty sie nie rejestruja).
@@ -159,6 +157,7 @@ function unloadWorld(T) {
   if (T._img) for (const k in T.assets) delete T._img[k];   // zastepstwa malowane w kodzie zostaja
   T._assetsReq = false; T._loaded = false; T._prog = null; T._pending = null;
   if (T._cache) T._cache.clear();
+  if (ATL.T === T || WARM.T === T) { gpuZero(); atlasZero(); WARM.T = null; }   // 23.12: kopie na karcie graficznej razem z plansza
 }
 function loadingInfo(T) {
   if (lazyStart !== T.id || state !== 'menu' || !T._prog) return;
@@ -209,14 +208,23 @@ function texMeans(T) {
   if (G.water && T.water && (m = mean(G.water.img))) T.water._c = [m, m];
 }
 /* helpers for world files: a photo card standing on the ground, and a flat decal lying on it */
+const KARTY = new Set();                               // klucze obrazkow, ktore sa kartami (rozgrzewka szykuje ich kopie na karcie graficznej)
 R.card = (key, o) => {
-  o = o || {};
+  o = o || {}; KARTY.add(key);
   const fn = function (c, sp, time, T) {
     const im = T && T._img && T._img[key]; if (!im) return;
     const h = sp.h || o.h || 2, w = h * im.width / im.height, x0 = -w * (o.ax == null ? 0.5 : o.ax), y0 = -h * (1 - (o.sink || 0)), fl = (sp.face || 1) < 0;
     if (o.shadow !== false && sp.shadow !== false) R.shadow(c, im, x0, y0, w, h, fl, o.shadowK);
     if (fl) { c.save(); c.scale(-1, 1); c.drawImage(im, x0, y0, w, h); c.restore(); }
     else c.drawImage(im, x0, y0, w, h);
+  };
+  /* 23.12: gdzie stoi obrazek karty (metry od jej punktu), zeby silnik mogl pominac karte zaslonieta przez blizsze (patrz przeslon).
+     Swiat z wlasna funkcja rysujaca jedna nieruchoma karte moze dodac takie samo pole; false = karta nic nie rysuje */
+  fn.karta = (sp, T, odl, k, hh) => {
+    const im = T && T._img && T._img[key]; if (!im) return false;
+    const h = hh || sp.h || o.h || 2, w = h * im.width / im.height;
+    k.im = im; k.w = w; k.h = h; k.x0 = -w * (o.ax == null ? 0.5 : o.ax); k.y0 = -h * (1 - (o.sink || 0)); k.fl = (sp.face || 1) < 0; k.pl = null;
+    k.sh = o.shadow === false || sp.shadow === false ? 0 : o.shadowK == null ? 1 : o.shadowK; return true;
   };
   return fn;
 };
@@ -252,8 +260,9 @@ function placeFor(T, i) {
   if (l === undefined) {
     l = EMPTY;
     if (i > 2 && T.place) { try { l = T.place(i, rnd, RW) || EMPTY; } catch (e) { console.error('place() w swiecie ' + T.id, e); T.place = null; } }
-    if (T._cache.size > 900) T._cache.clear();
     T._cache.set(i, l);
+    /* 23.12: usuwane sa po trochu najstarsze metry; dawniej co 900 m znikaly wszystkie naraz i gra stawala na chwile, zeby ulozyc 230 m od nowa */
+    if (T._cache.size > 900) { let q = 0; for (const j of T._cache.keys()) { T._cache.delete(j); if (++q >= 4) break; } }
   }
   return l;
 }
@@ -302,7 +311,7 @@ function parseWords() {
   if (CP) return CP.rodzaj === 'liczby' ? numberWords() : [];                  // 11.12: pakiety liczenia nie maja liter
   const mode = settings.collect, out = [], seen = new Set();
   if (mode === 'gwiazdki') return out;
-  for (const raw of [childSyl() || 'KA-JO'].concat(String(wordsText() || '').split(/\n+/))) {   // 22.12: pierwsze slowo = imie dziecka albo KA-JO
+  for (const raw of ['KA-JO'].concat(String(wordsText() || '').split(/\n+/))) {   // pierwsze slowo zawsze KA-JO (23.12: imie dziecka juz nie jest slowem)
     const line = raw.trim().toLocaleUpperCase('pl-PL');
     if (!line) continue;
     const tokens = [], labels = [];
@@ -318,7 +327,7 @@ function parseWords() {
       if (lab) labels.push(lab);
     });
     const label = labels.join(' ');
-    if (tokens.length && tokens.length <= 16 && !seen.has(label)) { seen.add(label); out.push({ label, tokens }); }   // 22.12: imie albo KA-JO tylko raz
+    if (tokens.length && tokens.length <= 16 && !seen.has(label)) { seen.add(label); out.push({ label, tokens }); }   // KA-JO tylko raz
     if (out.length >= 30) break;                                    // 06.12: 12 -> 16 slow (Lodowa wyspa ma 13); 08.12: 16 -> 30 (dzungla ma 27)
   }
   return out;
@@ -416,6 +425,12 @@ const VQ = { q: [], busy: false, gen: 0 };
 function vqSay(kind, key, onStart, onEnd) { VQ.q.push({ kind, key, onStart, onEnd }); if (!VQ.busy) vqNext(); }
 function vqPause(ms, onEnd) { VQ.q.push({ wait: ms, onEnd }); if (!VQ.busy) vqNext(); }
 function vqReset() { VQ.gen++; VQ.q = []; VQ.busy = false; }
+/* 23.12 (Jakub: odglos liczenia bananow jest spozniony): banany co 11 m przy szybkiej jezdzie mijaja co 1,1-1,5 s, a "trzy banany" trwa
+   do 1,7 s, wiec kolejka spozniala sie coraz bardziej. Teraz nowy banan ucisza poprzednie zdanie i mowi od razu, wtedy sama liczbe. */
+function vqTeraz(kind, key, krotko) {
+  const zajete = VQ.busy; if (zajete) { vqReset(); voxStop(); }
+  if (zajete && krotko && (sndUrl(krotko[0], krotko[1]) || !sndUrl(kind, key))) vqSay(krotko[0], krotko[1]); else vqSay(kind, key);
+}
 function vqNext() {
   const it = VQ.q.shift(); if (!it) { VQ.busy = false; return; }
   VQ.busy = true;
@@ -431,8 +446,8 @@ function speak(kind, key, onStart, onEnd) {                                     
   if (!settings.sound || !settings.voice) { go(0.6); setTimeout(onEnd, 650); return; }
   const url = sndUrl(kind, key);
   if (url && actx) {
-    playUrl(url, 1, (sec) => { duckForVoice(sec); go(sec); setTimeout(onEnd, Math.round((sec || 0.8) * 1000)); });
-    setTimeout(() => { if (!started) { go(0.6); onEnd(); } }, 2500);                   // plik sie nie wczytal: dalej bez niego
+    const h = voxPlay(url, (sec) => { duckForVoice(sec); go(sec); setTimeout(onEnd, Math.round((sec || 0.8) * 1000)); });
+    setTimeout(() => { if (!started) { h.off = true; go(0.6); onEnd(); } }, 1500);     // plik sie nie wczytal: dalej bez niego (i nie zagra juz spozniony)
     return;
   }
   if (plVoice) {
@@ -474,7 +489,7 @@ function lzFree(z0, z1, it) {                         // czy odcinek trasy nie w
   for (const zn of zones) for (let z = z0; z <= z1; z += 5) { const m = L ? ((z % L) + L) % L : z; if (m >= zn[0] && m < zn[1]) return false; }
   return true;
 }
-function lzPanel(it, label, n) { LZ.panel = { it, label, n: n || 0, k: 0, big: '', pops: [], t0: time, tEnd: null }; }   // 15.12: n = ile kratek (tyle, ile rzeczy do policzenia)
+function lzPanel(it, label, n) { LZ.panel = { it, label, n: n || 0, k: 0, big: '', pops: [], t0: time, tEnd: null, ik: LZ.ev && LZ.ev.ik }; }   // 15.12: n = ile kratek (tyle, ile rzeczy do policzenia)
 function lzFill(k) { const P = LZ.panel; if (!P) return; while (P.k < k) { P.k++; P.pops[P.k] = time; } P.big = String(k); }
 function lzFinish(Ex) {
   const E = LZ.ev; if (!E || (Ex && Ex !== E)) return;   // 15.12: spozniony koniec glosu nie konczy nastepnego zadania
@@ -496,16 +511,21 @@ function liczBegin(typ, force) {                      // force: konsola Rowerek.
       if (!force && (!lzFree(z0 - 34, z1 + 4, it) || toGate < z1 - riderZ + 22)) continue;
       const side = it.strona || p.strona || -1, sp = [], off0 = it.off || RW + 1.2;
       /* 15.12 (Jakub: liczymy malpy, a jedna buja sie na drzewie i nie jest policzona): it.wisi = jedno zwierze z grupy wisi na lianie */
-      const jw = it.wisi && n >= 2 ? 1 + Math.floor(Math.random() * (n - 1)) : -1;
+      const wOd = it.wisi && it.wisi.od || 2, jw = it.wisi && n >= wOd ? wOd - 1 + Math.floor(Math.random() * (n - wOd + 1)) : -1;
+      /* 23.12 (Jakub: co najmniej 3 rodzaje siedzacych malp): warianty ida po kolei od losowego (it.mieszaj), wiszaca nie zabiera miejsca;
+         wariant z polem wymaga czeka, az w planszy jest ten obrazek; ikona wariantu trafia do kratki ramki */
+      const wl = (it.warianty || []).filter((q) => !q.wymaga || R.img(ride.world, q.wymaga)), w0 = it.mieszaj ? Math.floor(Math.random() * wl.length) : 0, ik = [];
+      let js = 0;
       let offMax = 0;
       for (let j = 0; j < n; j++) {
-        const war = it.warianty ? it.warianty[j % it.warianty.length] : null, wisi = j === jw;
+        const wisi = j === jw, war = wl.length && !wisi ? wl[(w0 + js++) % wl.length] : null;
+        ik.push(wisi ? it.wisi.ikona : war && war.ikona);
         const inner = Object.assign({ c: Math.random(), face: -side }, wisi ? it.wisi : it.sp, wisi ? {} : war || {});
         const off = side * (off0 + (wisi ? it.wisi.dalej || 0.8 : 0)); offMax = Math.max(offMax, Math.abs(off));
         sp.push({ t: '__liczP', z: z0 + j * od, off, w: wisi ? 15 : 12, przed: wisi ? it.wisi.przed || 11 : 0, inner, num: 0, hopT: -9, hopH: wisi ? 0.1 : Math.min(0.5, (it.h || 1) * 0.18), badgeY: wisi ? it.wisi.badgeY || 4.2 : (it.h || 1) + 0.5 });
       }
       LZ.sp = sp; LZ.ni[typ] = ni + 1;
-      LZ.ev = { typ, it, n, k: 0, z0, z1, said: false, total: false, przed: Math.max(3, (it.h || 1) * 2.6 + 1) };
+      LZ.ev = { typ, it, n, k: 0, z0, z1, said: false, total: false, ik, przed: Math.max(3, (it.h || 1) * 2.6 + 1) };
       /* 15.12: zwierzeta stoja w glebi jak inne obiekty (nie na wierzchu). Zeby rosliny ich nie zaslanialy, miedzy sciezka a grupa jest
          polana: rosliny po tej stronie, od 30 m przed kamera do konca grupy, znikaja w 1 s. Zwierzeta planszy tego samego rodzaju (it.ukryj)
          chowaja sie w okolicy grupy, zeby na ekranie byly tylko te, ktore liczymy. */
@@ -513,7 +533,8 @@ function liczBegin(typ, force) {                      // force: konsola Rowerek.
       return true;
     }
     if (typ === 'koszyk') {
-      const n = lzPick(LZ_POOL[lvl], typ), od = 11, z0 = riderZ + 42, z1 = z0 + (n - 1) * od;
+      const n = lzPick(LZ_POOL[lvl], typ), od = Math.round(clamp(worldV * 2.1, 11, 20)), z0 = riderZ + 42,   // 23.12: szybko = rzadziej, ok. 2 s miedzy bananami
+        z1 = z0 + (n - 1) * od;
       if (!force && (!lzFree(z0 - 32, z1 + 4, it) || toGate < z1 - riderZ + 18)) continue;
       const sp = [];
       for (let j = 0; j < n; j++) sp.push({ t: '__liczK', z: z0 + j * od, off: 0, w: 3, img: it.img, rysuj: it.rysuj, h: it.h || 0.5, c: Math.random(), got: false });
@@ -561,7 +582,7 @@ function liczTick() {
     /* duze zwierze liczy sie wczesniej, zeby numer nad nim byl na ekranie; 15.12: najwyzej jedno co 0,8 s (malpa na lianie liczy sie
        z wiekszej odleglosci i wpadala razem z poprzednia) */
     if (E.said && E.k < E.n && time >= (E.tk || 0) + 0.8 && riderZ >= LZ.sp[E.k].z - (LZ.sp[E.k].przed || E.przed)) {
-      const sp = LZ.sp[E.k]; E.k++; sp.num = E.k; sp.hopT = time; E.tk = time;
+      const sp = LZ.sp[E.k]; E.k++; sp.num = E.k; sp.hopT = time; sp.inner.brawo = time; E.tk = time;   // 23.12: inner.brawo = kiedy policzone (rysunek zwierzecia moze sie ucieszyc)
       lzFill(E.k); if (LZ.panel) LZ.panel.label = niceText(NUMW[E.k], '');
       vqSay('liczby', NUMW[E.k]);
     }
@@ -580,7 +601,7 @@ function liczTick() {
       sp.got = true; E.k++; ding(); sparkleAtRider();
       if (!LZ.panel) lzPanel(it, '', E.n);
       lzFill(E.k); LZ.panel.label = countLabel(E.k, it);
-      vqSay('liczenie', phraseKey(E.k, it));
+      vqTeraz('liczenie', phraseKey(E.k, it), ['liczby', NUMW[E.k]]);
     }
     if (E.k >= E.n && !E.total) {
       E.total = true;
@@ -672,9 +693,9 @@ function liczPanel() {
     const age = P.pops[P.k] != null ? time - P.pops[P.k] : 9, k = age >= 0 && age < 0.3 ? 1 + 0.3 * (1 - age / 0.3) : 1;
     c.save(); c.translate(bx, by); c.scale(k, k); c.fillStyle = P.big === '?' ? '#2a7fd4' : '#e8475f'; c.fillText(P.big, 0, cell * 0.12); c.restore();
   }
-  const gx = gx0 + pad * 2 + numW, gy = y0 + pad, im = lzIcon(P.it, T);
+  const gx = gx0 + pad * 2 + numW, gy = y0 + pad, im0 = lzIcon(P.it, T);
   for (let j = 0; j < N; j++) {
-    const cx = gx + (j % cols) * (cell + gp), cy = gy + Math.floor(j / cols) * (cell + gp), on = j < P.k, t0 = P.pops[j + 1];
+    const cx = gx + (j % cols) * (cell + gp), cy = gy + Math.floor(j / cols) * (cell + gp), on = j < P.k, t0 = P.pops[j + 1], im = (P.ik && P.ik[j] && T && R.img(T, P.ik[j])) || im0;
     c.fillStyle = on ? '#fff4c9' : '#eceef3'; rrect(c, cx, cy, cell, cell, cell * 0.18); c.fill();
     c.lineWidth = Math.max(1, cell * 0.05); c.strokeStyle = on ? 'rgba(232,71,95,0.55)' : 'rgba(29,37,52,0.16)'; c.stroke();
     if (!on || t0 == null || time < t0) continue;
@@ -816,37 +837,115 @@ function drawLayer(v, L) {
 
 /* ===== depth for photo cards: smaller copies of each picture (mip chain), one-colour outlines (fog, cast shadows) ===== */
 const MIPS = new WeakMap(), SILS = new WeakMap(), SOFTS = new WeakMap();
-function mipFor(im, tw) {                         // the smallest halving of the picture that is still at least tw pixels wide
-  if (!im || !(im.width > 0) || tw >= im.width * 0.5) return im;
-  let L = MIPS.get(im); if (!L) { L = [im]; MIPS.set(im, L); }
-  let k = 0;
-  while (L[k].width * 0.5 >= tw && L[k].width > 24) {
+/* 23.12: male kopie i sylwetki sa ImageBitmap, nie <canvas>: przegladarka rysuje je wyraznie szybciej (z <canvas> za kazdym razem robi migawke) */
+const OSC = (() => { try { return typeof OffscreenCanvas === 'function' && !!new OffscreenCanvas(2, 2).getContext('2d') && typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function'; } catch (e) { return false; } })();
+function plotno(w, h) { if (OSC) return new OffscreenCanvas(w, h); const cv = document.createElement('canvas'); cv.width = w; cv.height = h; return cv; }
+function gotowe(cv) { return cv.transferToImageBitmap ? cv.transferToImageBitmap() : cv; }
+R.plotno = plotno; R.gotowe = gotowe; R.mip = (im, px) => mipG(im, px);
+function mipList(im) { let L = MIPS.get(im); if (!L) { L = [im]; L.w = [im.width]; L.g = null; L.t = 0; L.q = false; L.a = null; MIPS.set(im, L); } return L; }
+function mipLevel(L, tw) {
+  const w = L.w; let k = 0;
+  while (w[k] * 0.5 >= tw && w[k] > 24) {
     if (!L[k + 1]) {
-      const a = L[k], cv = document.createElement('canvas');
-      cv.width = Math.max(1, Math.round(a.width / 2)); cv.height = Math.max(1, Math.round(a.height / 2));
-      const x = cv.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(a, 0, 0, cv.width, cv.height); L[k + 1] = cv;
+      const a = L[k], w2 = Math.max(1, Math.round(a.width / 2)), h2 = Math.max(1, Math.round(a.height / 2)), cv = plotno(w2, h2);
+      const x = cv.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(a, 0, 0, w2, h2); L[k + 1] = gotowe(cv); w[k + 1] = w2;
     }
     k++;
   }
-  return L[k];
+  return k;
+}
+function mipFor(im, tw) {                         // the smallest halving of the picture that is still at least tw pixels wide
+  if (!im || !(im.width > 0) || tw >= im.width * 0.5) return im;
+  const L = mipList(im); return L[mipLevel(L, tw)];
+}
+/* 23.12 (Jakub: jazda nie jest plynna): zdjecia w pelnej rozdzielczosci leza w zwyklej pamieci. Karta graficzna trzyma ich tylko
+   czesc, wiec przy bliskich roslinach wysylala je od nowa po kilka na klatke (4 ms kazde) i obraz stawal na 30-130 ms. Tu bliskie
+   zdjecia dostaja wlasna kopie w pamieci karty: najwyzej jedna nowa na klatke (do tego czasu rysuje sie kopia o polowe mniejsza,
+   na tej odleglosci tak samo ostra), a kopie nieuzywane od 12 s znikaja, gdy razem maja ponad 130 mln pikseli. */
+const GPU = { q: [], all: new Set(), px: 0, fr: 0, max: WEB && !(navigator.deviceMemory >= 8) ? 60e6 : 130e6 };   // na stronie: na slabszym sprzecie mniejszy zapas
+function gpuZero() { for (const M of GPU.all) { if (M.g) M.g.close(); M.g = null; } GPU.all.clear(); GPU.px = 0; for (const L of GPU.q) L.q = false; GPU.q = []; }
+function mipG(im, tw) {
+  if (!im || !(im.width > 0)) return im;
+  const L = mipList(im), k = tw >= L.w[0] * 0.5 ? 0 : mipLevel(L, tw);
+  if (k || !OSC) return L[k];
+  L.t = GPU.fr; if (L.g) return L.g;
+  if (!L.q) { L.q = true; GPU.q.push(L); }
+  return L[1] || im;
+}
+function gpuTick() {
+  GPU.fr++;
+  const L = GPU.q.shift();
+  if (L) { L.q = false; const im = L[0]; if (!L.g && im.width > 0) { const cv = plotno(im.width, im.height); cv.getContext('2d').drawImage(im, 0, 0); L.g = gotowe(cv); GPU.all.add(L); GPU.px += im.width * im.height; } }
+  if (GPU.fr % 60 === 0 && GPU.px > GPU.max) for (const M of GPU.all) if (GPU.fr - M.t > 720) { GPU.px -= M.g.width * M.g.height; M.g.close(); M.g = null; GPU.all.delete(M); if (GPU.px < GPU.max * 0.85) break; }
+}
+R._gpu = GPU;
+/* 23.12: atlas. Dalsze karty to 1500-2500 malych rysunkow na klatke z kilkuset roznych obrazkow (kazda roslina w kilku wielkosciach,
+   osobno sylwetka mgly i cienia) i przegladarka traci czas na przelaczanie miedzy nimi. Wszystkie male kopie zdjec planszy (do 160 px) leza
+   wiec na jednym duzym obrazku w trzech pietrach: kolor, sylwetki w kolorze mgly, sylwetki w kolorze cienia. Gdy kolor mgly albo cienia
+   zmieni sie o 4 stopnie, caly obrazek sklada sie od nowa piecioma ruchami, zamiast przemalowywac kazda sylwetke osobno. */
+const ATL = { id: 0, T: null, gen: -1, bm: null, bf: null, bs: null, W: 1024, H: 0, fog: '', sun: '', n: 0, off: false };
+R._atl = ATL;
+function atlasBuduj(T) {
+  ATL.T = T; ATL.gen = T._gen; ATL.id++; for (const k of ['bm', 'bf', 'bs']) { if (ATL[k] && ATL[k].close) ATL[k].close(); ATL[k] = null; } ATL.n = 0;
+  if (!OSC) return;
+  const l = [];
+  for (const k in T.assets) {
+    const im = T._img[k], L = im && MIPS.get(im); if (!L) continue;
+    for (let j = 0; j < L.length; j++) if (L[j].width <= 72 && L[j].height <= 144 && L[j].width > 2) l.push([L, j, L[j].width, L[j].height]);
+  }
+  l.sort((a, b) => b[3] - a[3]);
+  let x = 2, y = 2, row = 0;
+  for (const e of l) { if (x + e[2] + 2 > ATL.W) { x = 2; y += row + 3; row = 0; } e[4] = x; e[5] = y; x += e[2] + 3; row = Math.max(row, e[3]); }
+  const H = y + row + 2; if (!l.length || H > 4096) return;
+  const cv = plotno(ATL.W, H), c = cv.getContext('2d');
+  for (const e of l) { c.drawImage(e[0][e[1]], e[4], e[5]); const L = e[0]; if (!L.a || L.ka !== ATL.id) { L.a = []; L.ka = ATL.id; L.k0 = 99; } L.a[e[1]] = { id: ATL.id, x: e[4], y: e[5], w: e[2], h: e[3] }; if (e[1] < L.k0) L.k0 = e[1]; }
+  ATL.bm = gotowe(cv); ATL.H = H; ATL.fog = ATL.sun = ''; ATL.n = l.length;
+}
+function atlasZero() { for (const k of ['bm', 'bf', 'bs']) { if (ATL[k] && ATL[k].close) ATL[k].close(); ATL[k] = null; } ATL.T = null; }
+function atlasTick(T, fog, sun) {
+  if (!T.cull || ATL.off) return;
+  if (WARM.T !== T || WARM.gen !== T._gen || !WARM.k || WARM.i < WARM.k.length) { if (ATL.T !== T && ATL.bm) atlasZero(); return; }   // dopiero gdy sa wszystkie male kopie
+  if (ATL.T !== T || ATL.gen !== T._gen) atlasBuduj(T);
+  if (!ATL.bm) return;
+  const W = ATL.W, H = ATL.H, farba = (kol) => { const cv = plotno(W, H), c = cv.getContext('2d'); c.drawImage(ATL.bm, 0, 0); c.globalCompositeOperation = 'source-atop'; c.fillStyle = kol; c.fillRect(0, 0, W, H); return gotowe(cv); };
+  if (!ATL.bf || blisko(ATL.fog, fog) >= 4) { if (ATL.bf) ATL.bf.close(); ATL.bf = farba(fog); ATL.fog = fog; }
+  if (!ATL.bs || blisko(ATL.sun, sun) >= 4) { if (ATL.bs) ATL.bs.close(); ATL.bs = farba(sun); ATL.sun = sun; }
+}
+/* obrazek w wielkosci dobranej do ekranu: z atlasu, jesli tam jest, inaczej osobna kopia */
+function rysMip(c, im, tw, x, y, w, h) {
+  const L = mipList(im);
+  if (L.a !== null && ATL.bm && tw < L.w[0] * 0.5) { const e = L.a[mipLevel(L, tw)]; if (e !== undefined && e.id === ATL.id) return DRAW_IMAGE.call(c, ATL.bm, e.x, e.y, e.w, e.h, x, y, w, h); }
+  DRAW_IMAGE.call(c, mipG(im, tw), x, y, w, h);
+}
+function rysSil(c, im, tw, slot, col, x, y, w, h) {
+  const L = mipList(im);
+  /* sylwetka zawsze z atlasu, takze dla bliskich kart (tam mgla ma 5-30% krycia i miekki brzeg sylwetki jest niewidoczny): nic nie trzeba
+     przemalowywac osobno, gdy o zachodzie zmienia sie kolor powietrza */
+  if (L.a !== null && ATL.bm && L.ka === ATL.id) { const e = L.a[tw < L.w[0] * 0.5 ? Math.max(L.k0, mipLevel(L, tw)) : L.k0]; if (e !== undefined) return DRAW_IMAGE.call(c, slot === 'f' ? ATL.bf : ATL.bs, e.x, e.y, e.w, e.h, x, y, w, h); }
+  DRAW_IMAGE.call(c, silFor(mipFor(im, tw), col, slot), x, y, w, h);
 }
 /* the picture's outline filled with one colour. One canvas per picture and slot ('f' fog veil, 's' cast shadow), recoloured
    in place when the colour changes. 30.11: a world whose fog and shadow colours follow the time of day (dzungla) asked for
    a new colour almost every second; the old cache made a new canvas per colour for every card on screen (hundreds of
    canvases per step, never freed) and the game stalled through the whole sunset. Recolouring has a per-frame budget
-   (SILB, in pixels): over it a card keeps last colour for a frame or two, which nobody can see. */
-let SILB = 0;
+   (SILB, in pixels): over it a card keeps last colour for a frame or two, which nobody can see.
+   23.12: the hitches came back with denser jungle: up to 30 recoloured outlines in one frame stalled the graphics card (33-130 ms).
+   Now at most 3 a frame, and only when the colour has moved by 5 levels or more (under the veil that is 1-2 levels on screen). */
+let SILN = 0;
+const RGBS = new Map();
+function rgbOf(col) { let a = RGBS.get(col); if (!a) { a = (String(col).match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number); if (RGBS.size > 400) RGBS.clear(); RGBS.set(col, a); } return a; }
+function blisko(a, b) { const p = rgbOf(a), q = rgbOf(b); return Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]), Math.abs(p[2] - q[2])); }
 function silFor(im, col, slot) {
   let m = SILS.get(im); if (!m) { m = {}; SILS.set(im, m); }
   const k = slot || col;
   let e = m[k];
-  if (e && (e.col === col || SILB > 3e6)) return e.cv;
-  if (!e) { const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height; e = m[k] = { cv, col: '' }; }
-  else SILB += im.width * im.height;
-  const x = e.cv.getContext('2d');
-  x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, e.cv.width, e.cv.height); x.drawImage(im, 0, 0);
-  x.globalCompositeOperation = 'source-in'; x.fillStyle = col; x.fillRect(0, 0, e.cv.width, e.cv.height); x.globalCompositeOperation = 'source-over';
-  e.col = col;
+  if (e) { if (e.col === col) return e.cv; const d = blisko(e.col, col); if (d < 5 || SILN >= (d > 60 ? 12 : 3)) return e.cv; SILN++; }
+  if (!e) e = m[k] = { cv: null, col: '' };
+  const w = im.width, h = im.height, cv = OSC || !e.cv ? plotno(w, h) : e.cv, x = cv.getContext('2d');
+  x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, w, h); x.drawImage(im, 0, 0);
+  x.globalCompositeOperation = 'source-in'; x.fillStyle = col; x.fillRect(0, 0, w, h); x.globalCompositeOperation = 'source-over';
+  if (OSC && e.cv && e.cv.close) e.cv.close();
+  e.cv = gotowe(cv); e.col = col;
   return e.cv;
 }
 /* 30.11: the blur used to see transparent pixels past the left and right edges, so every tile had a faint see-through column at
@@ -875,12 +974,13 @@ function softFor(im, w, h, r, top, wrap) {        // the picture at its size on 
 /* aerial perspective: while a world with haze draws its cards, every picture drawn with drawImage(im, x, y, w, h)
    comes from a copy matched to its size on screen (far = softer) and gets a veil of fog colour over it */
 const DRAW_IMAGE = CanvasRenderingContext2D.prototype.drawImage;
-const AER = { hz: 0, r: 0, fog: '' };
+const AER = { hz: 0, r: 0, fog: '', s: 0 };          // s: skala rysowanej karty (px na metr), 0 = odczytaj z plotna
 function aerDraw(im, x, y, w, h) {
   if (arguments.length !== 5 || !im || !(im.width > 0)) return DRAW_IMAGE.apply(this, arguments);
-  const t = this.getTransform(), sw = Math.abs(w) * Math.hypot(t.a, t.b);
-  DRAW_IMAGE.call(this, mipFor(im, sw / Math.max(AER.r, 0.5)), x, y, w, h);
-  if (AER.hz > 0.01) { const ga = this.globalAlpha; this.globalAlpha = ga * AER.hz; DRAW_IMAGE.call(this, silFor(mipFor(im, Math.max(48, sw * 0.6)), AER.fog, 'f'), x, y, w, h); this.globalAlpha = ga; }
+  let k = AER.s; if (!k) { const t = this.getTransform(); k = Math.hypot(t.a, t.b); }
+  const sw = Math.abs(w) * k;
+  rysMip(this, im, sw / Math.max(AER.r, 1), x, y, w, h);
+  if (AER.hz > 0.01) { const ga = this.globalAlpha; this.globalAlpha = ga * AER.hz; rysSil(this, im, Math.min(sw * 0.6, im.width * 0.24), 'f', AER.fog, x, y, w, h); this.globalAlpha = ga; }
 }
 /* cast shadows: one sun for the whole world (shadows: { x, z, a, color }); a card's outline is laid on the ground,
    x metres to the right and z metres away from the camera for every metre of height.
@@ -895,11 +995,12 @@ function sunAt(h) { const f = SUN.F / (SUN.F + SUN.kz * Math.max(0, h) * SUN.s);
 function sunFor(s, camH, F, h) { SUN.s = s; SUN.camH = Math.max(0.4, camH); SUN.F = F; const r = sunAt(h); SUN.q = r[0]; SUN.kxe = r[1]; }
 R.shadow = (c, im, x, y, w, h, flip, k, rot) => {         // rot: the object leans (rider), its shadow leans with it
   if (!SUN.on || !im || SUN.a < 0.01 || R.pass) return;
-  const sil = silFor(mipFor(im, 96), SUN.col, 's'), qk = sunAt(Math.abs(h));
+  const qk = sunAt(Math.abs(h));
+  if (qk[0] * Math.abs(h) * SUN.s < (SUN.under ? 1.5 : 0.7) || c.globalAlpha * SUN.a * (k == null ? 1 : k) < 0.012) return;   // 23.12: cien nizszy niz piksel albo prawie niewidoczny
   c.save(); if (SUN.under) c.globalCompositeOperation = 'destination-over';
   c.transform(1, 0, -qk[1], qk[0], 0, 0); if (rot) c.rotate(rot); if (flip) c.scale(-1, 1);
   c.globalAlpha *= SUN.a * (k == null ? 1 : k);
-  DRAW_IMAGE.call(c, sil, x, y, w, h);
+  rysSil(c, im, 40, 's', SUN.col, x, y, w, h);
   c.restore();
 };
 R.shadowPath = (c, fn, k, blur) => {              // shadow of a shape drawn in code: fn(c) builds the path in the card's own metres
@@ -1200,13 +1301,15 @@ function drawSpriteList(v, T, list, n, time, moving) {
   const inC = CL && !moving && p.z >= CL.z0 && p.z <= CL.z1, inU = CL && CL.uk && p.z >= CL.uz0 && p.z <= CL.uz1;
   let inP = null;
   if (POL.length && !moving && state === 'ride' && ride.world === T) for (const P of POL) if (p.z >= P.z0 && p.z <= P.z1) (inP || (inP = [])).push(P);
+  const occ = OCC.on && !moving;
   for (const sp of list) {
+    if (occ && sp._h === OCC.fr) continue;           // 23.12: zaslonieta w calosci przez blizsze karty albo poza kadrem
     const fn = T.sprites[sp.t] || R.sprites[sp.t];
     if (!fn || fn.flat) continue;
     let hide = 0, ga = -1;                           // 15.12: polana przy grupie do liczenia (LZ.clear)
     if ((inC || inU) && sp.t.charCodeAt(0) !== 95) {
       const o = sp.off * CL.side;
-      if ((inU && CL.uk.has(sp.t)) || (inC && o > CL.a && o < CL.b)) { if (CL.k > 0.99) continue; hide = CL.k; }
+      if ((inU && (CL.uk.has(sp.t) || (sp.k && CL.uk.has(sp.t + ':' + sp.k)))) || (inC && o > CL.a && o < CL.b)) { if (CL.k > 0.99) continue; hide = CL.k; }
     }
     if (inP && sp.t.charCodeAt(0) !== 95) {
       let hk = 0; for (const P of inP) { const o = P.side ? sp.off * P.side : Math.abs(sp.off); if (o > P.a && o < P.b) hk = Math.max(hk, P.k); }
@@ -1218,6 +1321,12 @@ function drawSpriteList(v, T, list, n, time, moving) {
     if (x < -reach || x > v.W + reach) continue;
     if (hide > 0) { ga = c.globalAlpha; c.globalAlpha = ga * (1 - hide); }
     if (SUN.on) sunFor(s, v.camY - p.y, v.F, 1);     // the same shadow lies flatter the further away it is; shapes drawn in code are ~1 m tall
+    AER.s = fn.karta ? s : 0; R.odl = 0.95 * v.H / s;
+    if (occ && !R.debug && fn.karta && hide === 0 && !fn.glow && !R.pass && fn.karta(sp, T, R.odl, KO) && (!KO.pl || R.odl > 65)) {   // 23.12: zwykla nieruchoma karta: bez wywolania rysunku swiata
+      kartaRysuj(c, KO, x, sy, s);
+      if (v.gw) glowDepth(v, T, fn, sp, x, sy, s, time, c.globalAlpha);
+      continue;
+    }
     c.save(); c.translate(x, sy); c.scale(s, s);
     try { fn(c, sp, time, T); } catch (e) { console.error('obiekt "' + sp.t + '" w swiecie ' + T.id, e); T.sprites[sp.t] = () => {}; }
     c.restore();
@@ -1231,17 +1340,132 @@ function drawSpriteList(v, T, list, n, time, moving) {
       c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(lab, x, ly + 9.5); c.globalAlpha = ga;
     }
   }
+  AER.s = 0; R.odl = 0;
+}
+/* 23.12: karta wprost na ekranie: cien, obrazek, mgla; te same wzory co R.shadow, R.card i aerDraw, ale bez save/translate/scale/restore */
+function kartaRysuj(c, K, x, sy, s) {
+  const w = K.w * s, h = K.h * s, im = K.im, ga = c.globalAlpha;
+  if (SUN.on && K.sh > 0) {
+    const qk = sunAt(K.h), a = SUN.a * K.sh;
+    if (SUN.a >= 0.01 && qk[0] * h >= 1.5 && ga * a >= 0.012) {
+      if (SUN.under) c.globalCompositeOperation = 'destination-over';
+      c.globalAlpha = ga * a; c.setTransform(K.fl ? -s : s, 0, -qk[1] * s, qk[0] * s, x, sy);
+      rysSil(c, im, 40, 's', SUN.col, K.x0, K.y0, K.w, K.h);
+      c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = ga; if (SUN.under) c.globalCompositeOperation = 'source-over';
+    }
+  }
+  const Y = sy + K.y0 * s; let X = x + K.x0 * s;
+  if (K.fl) { c.setTransform(-1, 0, 0, 1, 0, 0); X = -x + K.x0 * s; }
+  rysMip(c, im, w / Math.max(AER.r, 1), X, Y, w, h);
+  if (AER.hz > 0.01) { c.globalAlpha = ga * AER.hz; rysSil(c, im, Math.min(w * 0.6, im.width * 0.24), 'f', AER.fog, X, Y, w, h); c.globalAlpha = ga; }
+  if (K.fl) c.setTransform(1, 0, 0, 1, 0, 0);
+}
+/* 23.12 (Jakub: jazda nie jest plynna): pole swiata cull: true. Zanim cokolwiek sie narysuje, silnik idzie od najblizszych kart
+   do najdalszych i w 96 kolumnach ekranu notuje, co juz jest na pewno zaslonite pelnym (nieprzezroczystym) kawalkiem zdjecia.
+   Karta, ktorej cala tresc miesci sie w zaslonietym polu, nie jest rysowana: w dzungli to wiekszosc dalszych roslin.
+   Profil zdjecia (w 32 kolumnach: gdzie jest tresc, gdzie pelne krycie) powstaje raz, z kopii 64 px. Liczy sie tylko dla kart
+   z polem karta (R.card i podobne), ktore stoja nieruchomo; rysowane w kodzie, swiecace i ruchome rysuja sie zawsze. */
+const OCC = { on: false, fr: 0, nb: 96, t: new Float32Array(96), b: new Float32Array(96), all: 0, hid: 0, off: false };
+R._occ = OCC;
+const PROFQ = 32, PROFS = new WeakMap(), KO = { im: null, w: 0, h: 0, x0: 0, y0: 0, fl: false, sh: 0, pl: null };
+let PROFC = null;
+function profil(im) {
+  const m = mipFor(im, 64), w = 64, h = Math.max(8, Math.min(256, Math.round(64 * im.height / im.width)));
+  if (!PROFC) { const cv = document.createElement('canvas'); cv.width = 64; cv.height = 256; PROFC = cv.getContext('2d', { willReadFrequently: true }); }
+  PROFC.clearRect(0, 0, 64, 256); PROFC.drawImage(m, 0, 0, w, h);
+  const d = PROFC.getImageData(0, 0, w, h).data, P = { ot: new Float32Array(PROFQ), ob: new Float32Array(PROFQ), ct: new Float32Array(PROFQ), cb: new Float32Array(PROFQ) };
+  for (let q = 0; q < PROFQ; q++) {
+    let a0 = -1, a1 = -1, run = -1, bt = 0, bb = 0;
+    for (let y = 0; y <= h; y++) {
+      const i = (y * w + q * 2) * 4 + 3, a = y < h ? d[i] : 0, b = y < h ? d[i + 4] : 0;
+      if (a > 6 || b > 6) { if (a0 < 0) a0 = y; a1 = y + 1; }
+      if (a >= 243 && b >= 243) { if (run < 0) run = y; } else if (run >= 0) { if (y - run > bb - bt) { bt = run; bb = y; } run = -1; }
+    }
+    P.ct[q] = a0 < 0 ? 1 : Math.max(0, a0 - 1) / h; P.cb[q] = a0 < 0 ? 0 : Math.min(h, a1 + 1) / h;
+    P.ot[q] = (bt + 0.5) / h; P.ob[q] = (bb - 0.5) / h; if (bb - bt < 3) { P.ot[q] = 1; P.ob[q] = 0; }
+  }
+  PROFS.set(im, P); return P;
+}
+function przeslon(v, T) {
+  OCC.fr++; OCC.on = !!(T.cull && v.layered) && !OCC.off; if (!OCC.on) return;
+  const nb = OCC.nb, W = v.W, H = v.H, bw = W / nb, tt = OCC.t, bb = OCC.b, fr = OCC.fr; tt.fill(1e9); bb.fill(-1e9);
+  let CL = LZ.clear; if (CL && (state !== 'ride' || ride.world !== T)) CL = null;
+  const pol = POL.length && state === 'ride' && ride.world === T;
+  let all = 0, hid = 0;
+  for (let n = 1; n <= DRAWN; n++) {
+    const p = PTS[n], list = placeFor(T, p.i); if (!list.length) continue;
+    const s = p.s, odl = 0.95 * H / s, clip = CLIP[n];
+    let zaslania = p.dz < DRAWN * SEG * 0.8;                       // dalej karty robia sie polprzezroczyste
+    if (CL && ((p.z >= CL.z0 && p.z <= CL.z1) || (CL.uk && p.z >= CL.uz0 && p.z <= CL.uz1))) zaslania = false;   // polana przy liczeniu: karty znikaja
+    if (pol) for (const P of POL) if (p.z >= P.z0 && p.z <= P.z1) zaslania = false;
+    for (const sp of list) {
+      const fn = T.sprites[sp.t], kf = fn && fn.karta; if (!kf) continue;
+      all++;
+      if (!kf(sp, T, odl, KO)) { sp._h = fr; hid++; continue; }
+      const L = p.sx + (sp.off + (KO.fl ? -(KO.x0 + KO.w) : KO.x0)) * s, ws = KO.w * s, Rr = L + ws, Y = p.sy + KO.y0 * s, hs = KO.h * s;
+      /* cien i ciemna plama wysokiej karty wychodza poza nia: gdy cien widac, karta zostaje, inaczej ciemny pas na ziemi znikalby skokiem */
+      let cien = false; const kh = KO.h;
+      if (SUN.on && KO.sh > 0 && kh > 1.2 && p.dz < 70) { const f = v.F / (v.F + SUN.kz * kh * s), q = SUN.kz * Math.max(0.4, v.camY - p.y) * s / v.F * f * kh * s; cien = q >= 1.5 && Rr + SUN.kx * f * kh * s > 0 && L < W; }
+      if (Rr < -2 || L > W + 2) { if (!cien && (p.dz > 12 || !KO.pl)) { sp._h = fr; hid++; } continue; }
+      const P = PROFS.get(KO.im); if (!P) continue;
+      const i0 = Math.max(0, Math.floor(L / bw)), i1 = Math.min(nb - 1, Math.floor(Rr / bw)), kq = PROFQ / ws, fl = KO.fl;
+      let widac = !!fn.glow || cien || (KO.pl !== null && odl < 30);
+      if (!widac) for (let i = i0; i <= i1; i++) {
+        let q0 = Math.max(0, Math.floor((i * bw - L) * kq)), q1 = Math.min(PROFQ - 1, Math.floor(((i + 1) * bw - L) * kq));
+        if (fl) { const t = PROFQ - 1 - q0; q0 = PROFQ - 1 - q1; q1 = t; }
+        let ct = 1, cb = 0; for (let q = q0; q <= q1; q++) { if (P.ct[q] < ct) ct = P.ct[q]; if (P.cb[q] > cb) cb = P.cb[q]; }
+        if (cb <= ct) continue;
+        const y0 = Math.max(0, Y + ct * hs), y1 = Math.min(H, clip, Y + cb * hs); if (y1 <= y0) continue;
+        if (tt[i] > y0 || bb[i] < y1 - 1) { widac = true; break; }
+      }
+      if (!widac) { sp._h = fr; hid++; continue; }
+      if (!zaslania || ws < bw) continue;
+      for (let i = Math.max(0, Math.ceil(L / bw)); i <= i1 && (i + 1) * bw <= Rr; i++) {
+        let q0 = Math.max(0, Math.floor((i * bw - L) * kq)), q1 = Math.min(PROFQ - 1, Math.floor(((i + 1) * bw - L) * kq));
+        if (fl) { const t = PROFQ - 1 - q0; q0 = PROFQ - 1 - q1; q1 = t; }
+        let ot = 0, ob = 1; for (let q = q0; q <= q1; q++) { if (P.ot[q] > ot) ot = P.ot[q]; if (P.ob[q] < ob) ob = P.ob[q]; }
+        const y0 = Y + ot * hs; let y1 = Y + ob * hs; if (y1 >= clip) y1 = H; if (y1 - y0 < 4) continue;
+        if (tt[i] > bb[i]) { tt[i] = y0; bb[i] = y1; }
+        else if (y0 <= bb[i] + 0.5 && y1 >= tt[i] - 0.5) { if (y0 < tt[i]) tt[i] = y0; if (y1 > bb[i]) bb[i] = y1; }
+        else if (y1 - y0 > bb[i] - tt[i]) { tt[i] = y0; bb[i] = y1; }
+      }
+    }
+  }
+  OCC.all = all; OCC.hid = hid;
+}
+/* 23.12: male kopie zdjec i ich profile powstaja po trochu (ok. 3 ms na klatke) zaraz po wczytaniu planszy, a nie w chwili, gdy
+   roslina pierwszy raz wjezdza w kadr: to byly pojedyncze zaciecia w czasie jazdy */
+const WARM = { T: null, gen: -1, k: null, i: 0, j: 0 };
+function rozgrzewka(T) {
+  if (!T || !T.haze || !T.assets || T._pending) return;
+  if (WARM.T !== T || WARM.gen !== T._gen) { WARM.T = T; WARM.gen = T._gen; WARM.k = Object.keys(T.assets); WARM.i = WARM.j = 0; }
+  if (WARM.i >= WARM.k.length) {                       // potem kopie roslin w pelnej rozdzielczosci, po jednej co 5 klatek, do 90 mln pikseli (reszta w jezdzie, gdy bedzie potrzebna)
+    if (WARM.j < WARM.k.length && GPU.fr % 5 === 0 && !GPU.q.length && GPU.px < 90e6 && GPU.max > 100e6) {
+      while (WARM.j < WARM.k.length) {
+        const key = WARM.k[WARM.j++], im = KARTY.has(key) && T._img[key]; if (!im || im.width * im.height > 3e6) continue;
+        const L = mipList(im); if (!L.g && !L.q) { L.q = true; L.t = GPU.fr; GPU.q.push(L); break; }
+      }
+    }
+    return;
+  }
+  const t0 = performance.now();
+  let px = 0;
+  while (WARM.i < WARM.k.length && performance.now() - t0 < 3 && px < 1.5e6) {
+    const im = T._img[WARM.k[WARM.i++]]; if (!im || !(im.width > 48)) continue;
+    px += im.width * im.height; mipFor(im, 24); if (T.cull && !PROFS.has(im)) profil(im);
+  }
 }
 /* 01.12: lights with depth (world field glowOcclude: true, photo worlds). The lights (fireflies, glowing plants, eyes) still shine
    above the darkness of the night, but nothing behind a nearer plant or rock shows through it any more. They are drawn at their
    own depth into a half-size layer; every card drawn after them wipes its own outline out of that layer ('destination-out'), and
    the layer goes on the picture after the darkness. Cards that cannot touch any light drawn so far are skipped, and so are cards
    further than 45 m (lights there are faint and small; wiping with every card cost 8 ms a frame at night). R._gw for tests. */
-const GW = { cv: null, c: null, k: 0.4, dmax: 45, on: false, nx: 32, ny: 18, cw: 1, ch: 1, cells: new Uint8Array(32 * 18) };   // cells: where lights were drawn so far
+const GW = { cv: null, c: null, s: 0, k: 0.4, dmax: 45, on: false, nx: 32, ny: 18, cw: 1, ch: 1, cells: new Uint8Array(32 * 18) };   // cells: where lights were drawn so far
 R._gw = GW;
 function mipDraw(im, x, y, w, h) {
   if (arguments.length !== 5 || !im || !(im.width > 0)) return DRAW_IMAGE.apply(this, arguments);
-  const t = this.getTransform(); DRAW_IMAGE.call(this, mipFor(im, Math.abs(w) * Math.hypot(t.a, t.b)), x, y, w, h);
+  let k = GW.s; if (!k) { const t = this.getTransform(); k = Math.hypot(t.a, t.b); }
+  rysMip(this, im, Math.abs(w) * k, x, y, w, h);
 }
 function glowStart(v) {
   const k = GW.k, w = Math.max(1, Math.round(v.W * k)), h = Math.max(1, Math.round(v.H * k));
@@ -1263,9 +1487,9 @@ function glowDepth(v, T, fn, sp, x, sy, s, time, a) {
     const top = sy - s * (sp.h != null ? Math.max(1.5, h * 1.3 + (sp.y || 0)) : 30);
     if (glowCells(x - r, top, x + r, sy + s * 0.5, false)) {
       g.save(); g.setTransform(k * s, 0, 0, k * s, k * x, k * sy); g.globalCompositeOperation = 'destination-out'; g.globalAlpha = 1;
-      R.pass = 'maska';
+      R.pass = 'maska'; GW.s = fn.karta ? k * s : 0;
       try { fn(g, sp, time, T); } catch (e) { /* the same card already drew itself on the picture */ }
-      R.pass = null; g.restore();
+      R.pass = null; GW.s = 0; g.restore();
     }
   }
   if (!fn.glow) return;
@@ -1287,6 +1511,7 @@ function drawFlats(v, T, n, time, under) {
   const syAt = (u) => { const m = clamp(n + u, 0, DRAWN), m0 = Math.min(Math.floor(m), DRAWN - 1), t = m - m0; return PTS[m0].sy + (PTS[m0 + 1].sy - PTS[m0].sy) * t; };
   const HZ = T.haze;
   if (HZ) { AER.hz = fogFor(p.dz); AER.r = (HZ.soft || 0) * smooth(HZ.sharp || 14, HZ.blur || 140, p.dz) * v.H / 720; AER.fog = T._fogCss; c.drawImage = aerDraw; }
+  AER.s = 1;
   for (const sp of list) {
     const fn = T.sprites[sp.t]; if (!fn || !fn.flat || !fn.flat.under !== !under) continue;
     const fl = fn.flat, im = T._img && T._img[fl.img]; if (!im) continue;
@@ -1297,6 +1522,7 @@ function drawFlats(v, T, n, time, under) {
     c.drawImage(im, p.sx + sp.off * p.s - w / 2, yF, w, yN - yF);
     c.globalAlpha = 1;
   }
+  AER.s = 0;
   if (HZ) delete c.drawImage;
 }
 function drawPointSprites(v, T, n, rz, time) {
@@ -1613,7 +1839,7 @@ function renderScene(v, T, rz, spd, time, crank) {
   const camY = groundAt(camZ, T) * 0.4 + groundAt(rz, T) * 0.6 + CAM_H;
   v.camZ = camZ; v.camY = camY;
   const HZ = T.haze; FOGN = HZ ? (HZ.near != null ? HZ.near : 8) : 25; FOGP = HZ ? (HZ.pow || 1) : 1.35; FOGM = HZ ? (HZ.max || 0.8) : 0.88; FOGF = Math.max(FOGN + 1, (HZ && HZ.far) || DRAWN * SEG);
-  SILB = 0;                                          // recolour budget of silFor, per frame
+  SILN = 0;                                          // recolour budget of silFor, per frame
   const SH = T.shadows; SUN.on = !!SH;
   if (SH) { SUN.kx = SH.x != null ? SH.x : 0.6; SUN.kz = SH.z != null ? SH.z : 0.9; SUN.a0 = SH.a || 0.28; SUN.rgb = SH.color || '30,55,95'; SUN.col = 'rgb(' + SUN.rgb + ')'; SUN.a = SUN.a0; SUN.kxe = SUN.kx; }
   SUN.under = R.shadowUnder = !!(SH && SH.under && lay);   // a world's own ground shadows (plama) follow it: Rowerek.shadowUnder
@@ -1650,7 +1876,8 @@ function renderScene(v, T, rz, spd, time, crank) {
     c = v.c = v.top; c.clearRect(0, 0, W, H);
     glGround(v, T, time);
     let m = PTS[0].sy; for (let n = 1; n <= DRAWN; n++) { CLIP[n] = m; if (PTS[n].sy < m) m = PTS[n].sy; }
-  }
+    gpuTick(); rozgrzewka(T); atlasTick(T, T._fogCss, SUN.col || 'rgb(0,0,0)'); przeslon(v, T);
+  } else OCC.on = false;
   if (flats && lay) for (let n = DRAWN; n >= 1; n--) drawFlats(v, T, n, time, true);   // decals that lie under everything (30.11)
   for (let n = DRAWN; n >= 1; n--) {
     drawPointSprites(v, T, n, rz, time);
@@ -1819,7 +2046,7 @@ function audioInit() {
   } catch (e) { actx = null; }
 }
 function getBuffer(url) {
-  if (!Snd.buffers[url]) Snd.buffers[url] = fetch(url).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then((b) => actx.decodeAudioData(b));
+  if (!Snd.buffers[url]) Snd.buffers[url] = fetch(url).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then((b) => actx.decodeAudioData(b)).catch((e) => { delete Snd.buffers[url]; throw e; });   // 23.12: po bledzie sieci nastepna proba od nowa
   return Snd.buffers[url];
 }
 function playUrl(url, vol, onStart) {
@@ -1827,15 +2054,29 @@ function playUrl(url, vol, onStart) {
   getBuffer(url).then((buf) => { const s = actx.createBufferSource(); s.buffer = buf; const gn = actx.createGain(); gn.gain.value = vol == null ? 1 : vol; s.connect(gn).connect(actx.destination); s.start(); if (onStart) onStart(buf.duration); }).catch(() => {});
   return true;
 }
+/* glos liczenia (23.12): jeden naraz, z uchwytem, zeby dalo sie go uciszyc; plik, ktory doszedl za pozno (off), nie gra wcale */
+let VOX = null;
+function voxPlay(url, onStart) {
+  const h = VOX = { off: false, s: null, gn: null };
+  getBuffer(url).then((buf) => {
+    if (h.off || !actx) return;
+    h.s = actx.createBufferSource(); h.s.buffer = buf; h.gn = actx.createGain(); h.s.connect(h.gn).connect(actx.destination); h.s.start();
+    onStart(buf.duration);
+  }).catch(() => {});
+  return h;
+}
+function voxStop() {
+  const h = VOX; if (!h) return; VOX = null; h.off = true;
+  if (h.s) { try { h.gn.gain.setTargetAtTime(0, actx.currentTime, 0.02); h.s.stop(actx.currentTime + 0.12); } catch (e) {} }
+}
 function preloadSounds(worldId) {
   if (!actx) return;
-  const want = ['efekty/' + normKey('zebrane'), 'efekty/' + normKey('brama'), 'efekty/' + normKey('slowo'), 'tlo/' + normKey(worldId)];
+  const want = liczPreloadKeys().concat(['efekty/' + normKey('zebrane'), 'efekty/' + normKey('brama'), 'efekty/' + normKey('slowo'), 'tlo/' + normKey(worldId)]);   // 11.12: liczby i frazy liczenia; 23.12: jako pierwsze
   const kind = settings.collect === 'sylaby' ? 'sylaby' : 'litery';
   for (const e of cycle) want.push(kind + '/' + normKey(e.s));
   for (const w of words) want.push('slowa/' + normKey(w.label));
   const WW = wordsWorld();
   for (const w of words) { const x = wordExtra(WW, w.label); if (x && x.podpis) want.push('podpisy/' + normKey(x.podpis)); }
-  for (const key of liczPreloadKeys()) want.push(key);                           // 11.12: liczby i frazy liczenia
   for (const key of want) { const url = Snd.files[key]; if (url) getBuffer(url).catch(() => {}); }
 }
 function startAmbient(worldId) {
@@ -2645,7 +2886,7 @@ function markLevel() {
   seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.poziom === v)));
   if (on && hint) hint.textContent = CP.rodzaj === 'liczby'
     ? 'Cyfry wiszą nad ścieżką po kolei, od 1 do ' + v + '. Ola czyta każdą liczbę, a po ostatniej mówi „Brawo!”.' + (v === 10 ? ' Na tym poziomie co drugi ciąg zaczyna się od innej liczby.' : '')
-    : 'Co około 200 metrów Ola liczy z dzieckiem: zwierzęta przy drodze, rzeczy do koszyka albo ptaki na niebie, do ' + (v === 3 ? 'trzech' : v === 5 ? 'pięciu' : 'dziesięciu') + '. Nie ma złych odpowiedzi: każde liczenie kończy się wynikiem Oli.';
+    : 'Co około 70 metrów Ola liczy z dzieckiem: zwierzęta przy drodze, rzeczy do koszyka albo ptaki na niebie, do ' + (v === 3 ? 'trzech' : v === 5 ? 'pięciu' : 'dziesięciu') + '. Nie ma złych odpowiedzi: każde liczenie kończy się wynikiem Oli.';
 }
 function selectPack(key) {
   const W = selectedWorld(); if (!W || !worldPacks(W).some((x) => x.key === key)) return;
@@ -2669,8 +2910,8 @@ function markCollect() {
 function refreshThumbs() { buildWorldCards(); }
 function childNote() {                              // 22.12: pod polem imienia: co bedzie na ekranie
   const n = $('#childNote'); if (!n) return;
-  const s = childSyl();
-  n.textContent = s ? 'Na ekranie: „Pedałuj, ' + childName() + '!”. Pierwsze słowo: ' + s + '.' : 'Bez imienia: „Pedałuj!” i pierwsze słowo KA-JO.';
+  const s = childName();
+  n.textContent = s ? 'Na ekranie: „Pedałuj, ' + s + '!”' : 'Bez imienia na ekranie jest samo „Pedałuj!”';
   const nu = $('#nudge'); if (nu) nu.textContent = 'Pedałuj' + (childName() ? ', ' + childName() : '') + '!';
 }
 function bindNum(id, key, min, max) {
@@ -2693,10 +2934,10 @@ function bindUi() {
   const sc = $('#sChild'), nx = $('#btnNextChild');   // 22.12: imie dziecka (index.html bez tych pol dziala jak dotad, bez imienia)
   if (sc) {
     sc.value = child;
-    sc.addEventListener('input', () => { setChild(sc.value); rebuildWords(); childNote(); clearTimeout(bindUi.tc); bindUi.tc = setTimeout(refreshThumbs, 400); });
+    sc.addEventListener('input', () => { setChild(sc.value); childNote(); });
     sc.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sc.blur(); startRide(); } });
   }
-  if (nx) nx.addEventListener('click', () => { setChild(''); if (sc) { sc.value = ''; sc.focus(); } rebuildWords(); childNote(); refreshThumbs(); });
+  if (nx) nx.addEventListener('click', () => { setChild(''); if (sc) { sc.value = ''; sc.focus(); } childNote(); });
   childNote();
   $('#sSound').checked = !!settings.sound;
   $('#sSound').addEventListener('change', () => { settings.sound = $('#sSound').checked; saveSettings(); if (settings.sound) { audioInit(); if (state === 'ride' && ride.world && ride.world.sound) startWorldSound(ride.world); } else { setWind(0); stopWorldSound(); } });
